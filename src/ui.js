@@ -14,6 +14,7 @@ export function initMinimalUI(callbacks) {
   const cameraButtons = Array.from(document.querySelectorAll('#camera-buttons .seg-btn'));
   const audioToggle = document.getElementById('audio-toggle');
   const islandsToggle = document.getElementById('islands-toggle');
+  const dragonToggle = document.getElementById('dragon-toggle');
 
   let isOpen = false;
   const setOpen = (open) => {
@@ -41,12 +42,12 @@ export function initMinimalUI(callbacks) {
     { key: 'sunElevation', label: 'Elevación Solar', min: 1, max: 78, step: 0.5, format: (v) => `${v.toFixed(1)}°` },
     { key: 'exposure', label: 'Exposición', min: 0.65, max: 1.75, step: 0.02, format: (v) => v.toFixed(2) },
     { key: 'bloomStrength', label: 'Resplandor (Bloom)', min: 0, max: 0.95, step: 0.02, format: (v) => v.toFixed(2) },
+    { key: 'volumetricRays', label: 'Rayos Volumétricos', min: 0, max: 1.6, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
     { key: 'cloudDensity', label: 'Densidad de Nubes', min: 0.35, max: 1.75, step: 0.05, format: (v) => v.toFixed(2) },
     { key: 'cloudCoverage', label: 'Cobertura de Nubes', min: 0.15, max: 0.92, step: 0.02, format: (v) => `${Math.round(v * 100)}%` },
     { key: 'furLength', label: 'Longitud del Pelaje', min: 0.03, max: 0.145, step: 0.005, format: (v) => `${(v * 100).toFixed(1)} cm` },
     { key: 'capeWind', label: 'Viento en la Capa', min: 0.35, max: 1.85, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
     { key: 'flightSpeed', label: 'Velocidad de Vuelo', min: 0.5, max: 1.8, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
-    { key: 'controlSensitivity', label: 'Sensibilidad', min: 0.4, max: 1.8, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
     { key: 'cameraEffects', label: 'Efectos de Cámara', min: 0.0, max: 1.6, step: 0.05, format: (v) => `${Math.round(v * 100)}%` }
   ];
 
@@ -152,6 +153,14 @@ export function initMinimalUI(callbacks) {
     islandsToggle.addEventListener('change', () => {
       PARAMS.floatingIslands = islandsToggle.checked;
       callbacks.onIslandsToggle?.(PARAMS.floatingIslands);
+    });
+  }
+
+  if (dragonToggle) {
+    dragonToggle.checked = PARAMS.skyDragon;
+    dragonToggle.addEventListener('change', () => {
+      PARAMS.skyDragon = dragonToggle.checked;
+      callbacks.onDragonToggle?.(PARAMS.skyDragon);
     });
   }
 

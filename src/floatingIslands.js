@@ -31,6 +31,15 @@ function pseudoRand(seed) {
   return x - Math.floor(x);
 }
 
+function cliffTopContour(angle, seed) {
+  return (
+    1.0 +
+    Math.sin(angle * 5.0 + seed) * 0.17 +
+    Math.cos(angle * 3.0 - seed * 1.7) * 0.15 +
+    Math.sin(angle * 9.0 + seed * 2.3) * 0.05
+  );
+}
+
 /**
  * Construye una masa rocosa flotante de mayor resolución con cornisas escalonadas,
  * reborde superior sobresaliente y aguja inferior esculpida.
@@ -49,7 +58,7 @@ function buildCliffGeometry(radius, depth, seed) {
 
     const ridge = Math.sin(angle * 5.0 + seed) * 0.17 + Math.cos(angle * 3.0 - seed * 1.7) * 0.15;
     const strataStep = Math.sin(t * 20.0 + seed * 0.8) * 0.06 + Math.sin(t * 9.0 - seed * 0.4) * 0.09;
-    const crag = Math.sin(angle * 9.0 + t * 13.0 + seed * 2.3) * 0.09;
+    const crag = Math.sin(angle * 9.0 + t * 13.0 + seed * 2.3) * (0.05 + 0.04 * Math.min(1, t * 4.0));
     // Cornisa superior levemente abombada bajo el borde de césped
     const lipFlare = Math.exp(-Math.pow((t - 0.12) / 0.08, 2)) * 0.14;
 
@@ -59,7 +68,7 @@ function buildCliffGeometry(radius, depth, seed) {
     z *= radialScale;
 
     if (y > -0.25) {
-      y += Math.sin(x * 0.18 + seed) * Math.cos(z * 0.18 - seed) * 1.05;
+      y += Math.sin(x * 0.18 + seed) * Math.cos(z * 0.18 - seed) * 0.55;
     } else if (t > 0.90) {
       y -= (0.6 + pseudoRand(seed + i) * 2.1) * 1.9;
     }
@@ -70,29 +79,32 @@ function buildCliffGeometry(radius, depth, seed) {
 }
 
 /**
- * Construye una cúpula orgánica de césped con borde festoneado colgante.
+ * Construye una cúpula orgánica de césped sellada exactamente al contorno del acantilado
+ * con borde festoneado colgante (sin rendijas en primeros planos).
  */
 function buildGrassCapGeometry(radius, seed) {
-  const geo = new THREE.SphereGeometry(radius * 1.03, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.54);
+  const geo = new THREE.SphereGeometry(radius * 1.045, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
     let y = pos.getY(i);
     let z = pos.getZ(i);
     const angle = Math.atan2(z, x);
-    const distFrac = Math.min(1, Math.hypot(x, z) / (radius * 1.03));
+    const distFrac = Math.min(1, Math.hypot(x, z) / (radius * 1.045));
+    const contour = cliffTopContour(angle, seed);
 
-    y *= 0.24;
-    // Borde orgánico ligeramente colgante como musgo y raíces sobre el acantilado
+    // Ajustar el perímetro exactamente al contorno radial del acantilado
+    const radialMatch = THREE.MathUtils.lerp(1.0, contour, Math.pow(distFrac, 0.85));
+    x *= radialMatch;
+    z *= radialMatch;
+    y *= 0.26;
+
     const rimWave = Math.sin(angle * 7.0 + seed) * 0.55 + Math.cos(angle * 4.0 - seed * 1.3) * 0.35;
-    if (distFrac > 0.72) {
-      const overhang = (distFrac - 0.72) / 0.28;
-      y -= overhang * (0.9 + Math.max(0, rimWave) * 1.15);
-      const radialWobble = 1.0 + Math.sin(angle * 5.0 + seed) * 0.10 + Math.cos(angle * 3.0 - seed * 1.7) * 0.08;
-      x *= radialWobble;
-      z *= radialWobble;
+    if (distFrac > 0.70) {
+      const overhang = (distFrac - 0.70) / 0.30;
+      y -= overhang * (1.65 + Math.max(0, rimWave) * 1.15);
     } else {
-      y += Math.sin(x * 0.16 + seed) * Math.cos(z * 0.16 - seed) * 0.65;
+      y += Math.sin(x * 0.16 + seed) * Math.cos(z * 0.16 - seed) * 0.55;
     }
     pos.setXYZ(i, x, y, z);
   }

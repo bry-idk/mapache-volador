@@ -2,8 +2,12 @@ import * as THREE from 'three/webgpu';
 import {
   pass,
   Fn,
+  If,
+  Loop,
   uniform,
   float,
+  int,
+  vec2,
   vec3,
   vec4,
   mix,
@@ -11,9 +15,14 @@ import {
   clamp,
   length,
   dot,
+  exp,
+  min,
+  max,
   sin,
   fract,
   screenUV,
+  screenCoordinate,
+  interleavedGradientNoise,
   time
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -23,6 +32,7 @@ import { createCloudNoise3DTexture, createFurStrandTexture } from './noise3d.js'
 import { SkyAndCloudsSystem } from './skyAndClouds.js';
 import { EnvironmentSystem } from './environment.js';
 import { FloatingIslandsSystem } from './floatingIslands.js';
+import { SkyDragonSystem } from './skyDragon.js';
 import { createDragonfly } from './dragonfly.js';
 import { createRaccoonRider } from './raccoon.js';
 import { createPurpleCape } from './cape.js';
@@ -82,7 +92,7 @@ async function bootstrap() {
   const cloudNoise3D = createCloudNoise3DTexture(64);
   const furStrandTex = createFurStrandTexture(512);
 
-  // Cielo volumétrico con rayos crepusculares y multi-dispersión
+  // Cielo volumétrico con rayos 3D filtrados por nubes y multi-dispersión
   const skyAndClouds = new SkyAndCloudsSystem(scene, cloudNoise3D);
 
   // Iluminación HDR / IBL PMREM / Sombras direccionales / Rebote esmeralda / Térmicas
@@ -94,7 +104,10 @@ async function bootstrap() {
   // Islas flotantes ocasionales con cascadas, árboles, arcos y cristales
   const floatingIslands = new FloatingIslandsSystem(scene);
 
-  // Protagonistas: Libélula joya + Mapache con pelaje 18-shells y orejas con física + Capa 4.25m
+  // Dragón celestial gigante surcando los cielos
+  const skyDragon = new SkyDragonSystem(scene, skyAndClouds.uSunDir);
+
+  // Protagonistas: Libélula joya + Mapache con lentes de aviador, pelaje 22-shells y orejas con física + Capa multicapa 4.45m
   const dragonfly = createDragonfly(skyAndClouds.uSunDir);
   scene.add(dragonfly.root);
 
@@ -114,10 +127,11 @@ async function bootstrap() {
 
   const audio = new SkyAudio();
 
-  // --- Pipeline TSL (Bloom + Aberración Cromática de Sprint + Grado Cinematográfico) ---
+  // --- Pipeline TSL (Rayos Solares Volumétricos Ocluidos por Profundidad + Bloom + Aberración + Grado Cinematográfico) ---
   const renderPipeline = new THREE.RenderPipeline(renderer);
   const scenePass = pass(scene, camera);
   const scenePassColor = scenePass.getTextureNode('output');
+  const scenePassDepth = scenePass.getTextureNode('depth');
 
   const uChromaStrength = uniform(0.0);
   const uChromaCenter = uniform(new THREE.Vector2(0.5, 0.5));
@@ -127,14 +141,67 @@ async function bootstrap() {
   const uMistTint = uniform(new THREE.Color(PRESETS[PARAMS.preset].cloudLit));
   const uSprintFx = uniform(0.0);
 
+  // Uniforms para dispersión volumétrica real ocluida por islas, dragón, nubes y protagonistas
+  const uSunScreenUV = uniform(new THREE.Vector2(0.5, 0.25));
+  const uSunRayIntensity = uniform(0.0);
+  const uSunRayColor = uniform(new THREE.Color(PRESETS[PARAMS.preset].sunColor));
+
   renderPipeline.outputNode = Fn(() => {
     const base = chromaticPass.add(bloomPass).toVar();
+
+    // Rayos solares volumétricos en espacio de pantalla ocluidos por profundidad 3D real (24 pasos + transmitancia de oclusión + IGN)
+    const volRays = vec3(0.0).toVar();
+    If(uSunRayIntensity.greaterThan(0.004), () => {
+      const uvStart = screenUV;
+      const toSun = uSunScreenUV.sub(uvStart);
+      const distToSun = length(toSun);
+      // Vector de marcha largo hacia el sol para que islas flotantes y dragón proyecten haces y sombras crepusculares nítidas
+      const stepScale = min(float(0.96), float(0.92).div(max(distToSun, 0.22)));
+      const deltaUV = toSun.mul(stepScale).div(24.0);
+      const jitter = interleavedGradientNoise(screenCoordinate);
+      const sUV = uvStart.add(deltaUV.mul(jitter)).toVar();
+      const illumDecay = float(1.0).toVar();
+      const beamTrans = float(1.0).toVar();
+      const rayAccum = vec3(0.0).toVar();
+
+      Loop({ start: int(0), end: int(24), type: 'int', condition: '<' }, () => {
+        sUV.addAssign(deltaUV);
+        const clampedUV = clamp(sUV, vec2(0.002), vec2(0.998));
+        const inBounds = smoothstep(0.0, 0.03, sUV.x)
+          .mul(smoothstep(1.0, 0.97, sUV.x))
+          .mul(smoothstep(0.0, 0.03, sUV.y))
+          .mul(smoothstep(1.0, 0.97, sUV.y));
+
+        // Profundidad real 3D: cielo sin depthWrite = 1.0; islas/dragón/mapache/libélula < 0.99985 bloquean el haz
+        const dSample = scenePassDepth.sample(clampedUV).r;
+        const skyUnoccluded = smoothstep(0.99985, 0.99999, dSample);
+        // Cada oclusor sólido atenúa con fuerza la transmitancia del rayo, tallando haces y sombras crepusculares nítidas
+        beamTrans.mulAssign(mix(float(0.66), float(1.0), skyUnoccluded));
+
+        // Emisor de alto contraste: disco solar + claros brillantes entre nubes (núcleos densos proyectan sombra)
+        const cSample = scenePassColor.sample(clampedUV).rgb;
+        const cLum = dot(cSample, vec3(0.2126, 0.7152, 0.0722));
+        const sunProx = exp(length(clampedUV.sub(uSunScreenUV)).mul(-3.2));
+        const brightGap = smoothstep(0.62, 1.38, cLum);
+        const emitter = brightGap.mul(0.42).add(sunProx.mul(1.45).mul(brightGap.mul(0.70).add(0.30)));
+
+        const weight = skyUnoccluded.mul(beamTrans).mul(emitter).mul(inBounds).mul(illumDecay);
+        rayAccum.addAssign(mix(uSunRayColor, cSample, 0.22).mul(weight));
+        illumDecay.mulAssign(0.936);
+      });
+
+      const radialEnv = exp(distToSun.mul(-0.95)).mul(0.82).add(0.18);
+      const rawShaft = rayAccum.div(24.0).mul(uSunRayIntensity).mul(radialEnv).mul(1.75);
+      // Compresión suave de altas luces para haces cinematográficos intensos sin quemar la imagen
+      volRays.assign(rawShaft.div(rawShaft.mul(0.55).add(1.0)));
+    });
+    base.rgb.addAssign(volRays);
 
     // Suave velo de inmersión al atravesar una nube volumétrica
     const mistAmount = clamp(uImmersionMist.mul(0.36), 0.0, 0.36);
     base.rgb.assign(mix(base.rgb, uMistTint.mul(1.08), mistAmount));
 
-    // Contraste cinematográfico cálido/frío
+    // Contraste cinematográfico cálido/frío y calidez sutil mirando hacia el sol
     const lum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
     const shadowTint = vec3(0.94, 0.96, 1.05);
     const highTint = vec3(1.05, 1.01, 0.96);
@@ -142,13 +209,13 @@ async function bootstrap() {
 
     // Viñeta óptica + enfoque cinematográfico dinámico en sprint
     const centered = screenUV.sub(0.5);
-    const dist = length(centered.mul(vec3(1.14, 1.0, 1.0).xy));
-    const vig = smoothstep(0.94 - 0.0, 0.32, dist);
+    const dist = length(centered.mul(vec2(1.14, 1.0)));
+    const vig = smoothstep(0.94, 0.32, dist);
     const vigDark = mix(float(0.84), float(0.64), clamp(uSprintFx, 0.0, 1.0));
     base.rgb.assign(mix(base.rgb.mul(0.68), base.rgb, mix(vigDark, float(1.0), vig)));
 
     // Grano fílmico casi imperceptible anti-banding
-    const grain = fract(sin(dot(screenUV.add(time.mul(0.17)), vec3(12.9898, 78.233, 37.719).xy)).mul(43758.5453)).sub(0.5);
+    const grain = fract(sin(dot(screenUV.add(time.mul(0.17)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
     base.rgb.addAssign(grain.mul(0.011));
 
     return vec4(base.rgb, 1.0);
@@ -165,10 +232,12 @@ async function bootstrap() {
     renderer.toneMappingExposure = PARAMS.exposure;
     bloomPass.strength.value = PARAMS.bloomStrength;
     uMistTint.value.setHex(p.cloudLit);
+    uSunRayColor.value.setHex(p.sunColor);
 
     skyAndClouds.applyPreset(key);
     environment.applyPreset(key);
     floatingIslands.applyPreset(key);
+    skyDragon.applyPreset(key);
     particles.applyPreset(key);
   };
 
@@ -190,6 +259,7 @@ async function bootstrap() {
     },
     onCameraChange() {},
     onIslandsToggle() {},
+    onDragonToggle() {},
     onAudioToggle(enabled) {
       audio.setEnabled(enabled);
     }
@@ -205,6 +275,7 @@ async function bootstrap() {
   }
   const qCam = qs.get('cam');
   let islandFocusActive = false;
+  let dragonFocusActive = false;
   if (qCam === 'orbit' || qCam === 'side' || qCam === 'chase') {
     PARAMS.cameraMode = qCam;
     ui.syncCamera(qCam);
@@ -231,10 +302,11 @@ async function bootstrap() {
     }
   } else if (qCam === 'island') {
     islandFocusActive = true;
-    // Posicionar al jugador cerca de la isla hero #0 mirando hacia ella
     flight.position.set(-28, 22, -112);
     flight.yaw = 0.65;
     flight.smoothedYaw = 0.65;
+  } else if (qCam === 'dragon') {
+    dragonFocusActive = true;
   }
   if (qs.get('boost') === '1') {
     flight.keys.add('ShiftLeft');
@@ -258,6 +330,8 @@ async function bootstrap() {
 
   const timer = new THREE.Timer();
   const cloudSampleOut = { immersion: 0, shadow: 0 };
+  const tmpSunWorld = new THREE.Vector3();
+  const tmpCamFwd = new THREE.Vector3();
   let elapsed = 0;
   let lastInThermal = false;
 
@@ -268,13 +342,46 @@ async function bootstrap() {
     elapsed += dt;
 
     const flightState = flight.update(dt, elapsed, lastInThermal, floatingIslands);
+    skyDragon.applyAvoidance(flightState.position, flightState.velocity);
     dragonfly.root.position.copy(flightState.position);
     dragonfly.root.quaternion.copy(flightState.quaternion);
+
+    skyDragon.update(dt, elapsed, flightState.position, flightState.forward, camera);
 
     if (islandFocusActive && floatingIslands.islands[0]) {
       const target = floatingIslands.islands[0].root.position;
       camera.position.set(target.x + 60, target.y + 8, target.z + 68);
       camera.lookAt(target.x, target.y - 24, target.z);
+    } else if (dragonFocusActive) {
+      const dp = skyDragon.curPos;
+      const fwd = skyDragon.velDir;
+      const rightX = -fwd.z;
+      const rightZ = fwd.x;
+      const rLen = Math.hypot(rightX, rightZ) || 1;
+      camera.position.set(
+        dp.x + fwd.x * 38 + (rightX / rLen) * 34,
+        dp.y + 11,
+        dp.z + fwd.z * 38 + (rightZ / rLen) * 34
+      );
+      camera.lookAt(dp.x + fwd.x * 3, dp.y + 1.5, dp.z + fwd.z * 3);
+    }
+
+    // Proyectar dirección del sol a screenUV para los rayos solares volumétricos ocluidos por profundidad
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(tmpCamFwd);
+    const sunDot = tmpCamFwd.dot(skyAndClouds.uSunDir.value);
+    const sunFacing = THREE.MathUtils.smoothstep(sunDot, -0.05, 0.42);
+    if (sunFacing > 0.001) {
+      tmpSunWorld.copy(camera.position).addScaledVector(skyAndClouds.uSunDir.value, 1000).project(camera);
+      const su = tmpSunWorld.x * 0.5 + 0.5;
+      const sv = 0.5 - tmpSunWorld.y * 0.5;
+      uSunScreenUV.value.set(su, sv);
+      const edgeDist = Math.max(0, Math.abs(su - 0.5) - 0.55, Math.abs(sv - 0.5) - 0.55);
+      const edgeFade = Math.max(0, 1.0 - edgeDist * 1.15);
+      const rayPower = (PARAMS.volumetricRays ?? 1.0) * sunFacing * edgeFade;
+      uSunRayIntensity.value = THREE.MathUtils.lerp(uSunRayIntensity.value, rayPower, Math.min(1, dt * 8));
+    } else {
+      uSunRayIntensity.value = THREE.MathUtils.lerp(uSunRayIntensity.value, 0.0, Math.min(1, dt * 8));
     }
 
     skyAndClouds.update(elapsed, flightState.position, flightState.forward, camera);
@@ -298,7 +405,8 @@ async function bootstrap() {
     particles.update(dt, elapsed, flightState.position, flightState.quaternion, flightState, cloudSampleOut.immersion, camera);
 
     const nearIsland = floatingIslands.getNearestIslandDist(flightState.position) < 28;
-    audio.update(flightState, wingState.flapEnergy, elapsed, lastInThermal, nearIsland);
+    const nearDragon = skyDragon.getDistanceTo(flightState.position) < 115;
+    audio.update(flightState, wingState.flapEnergy, elapsed, lastInThermal, nearIsland, nearDragon);
 
     renderPipeline.render();
   });
@@ -313,6 +421,7 @@ async function bootstrap() {
     raccoon,
     cape,
     floatingIslands,
+    skyDragon,
     setPreset(key) {
       applyPreset(key);
       ui.syncPreset(key);
@@ -352,5 +461,5 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error('Error al inicializar Mapache y Libélula:', err);
+  console.error('Error al inicializar Mapache Volador:', err);
 });

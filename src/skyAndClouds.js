@@ -77,6 +77,7 @@ export class SkyAndCloudsSystem {
 
     this.uCloudDensity = uniform(PARAMS.cloudDensity);
     this.uCloudCoverage = uniform(PARAMS.cloudCoverage);
+    this.uVolumetricRays = uniform(PARAMS.volumetricRays ?? 1.0);
     this.uSkySteps = uniform(q.skySteps);
     this.uCloudSteps = uniform(q.cloudSteps);
     this.uWindOffset = uniform(new THREE.Vector3(0, 0, 0));
@@ -116,6 +117,7 @@ export class SkyAndCloudsSystem {
     const uFogColor = this.uFogColor;
     const uCloudDensity = this.uCloudDensity;
     const uCloudCoverage = this.uCloudCoverage;
+    const uVolumetricRays = this.uVolumetricRays;
     const uSkySteps = this.uSkySteps;
     const uWindOffset = this.uWindOffset;
     const uPlayerOffset = this.uPlayerOffset;
@@ -138,7 +140,7 @@ export class SkyAndCloudsSystem {
 
     const sampleHighWisps = Fn(([uvP]) => {
       const n = texture3D(noiseTex, vec3(uvP.x, uvP.y, 0.25), float(0));
-      return smoothstep(0.44, 0.84, n.r.mul(0.58).add(n.a.mul(0.42)));
+      return smoothstep(0.42, 0.84, n.r.mul(0.56).add(n.a.mul(0.44)));
     });
 
     mat.colorNode = Fn(() => {
@@ -156,30 +158,28 @@ export class SkyAndCloudsSystem {
       const belowFade = smoothstep(0.04, -0.32, y);
       skyBase.assign(mix(skyBase, uFogColor.mul(0.82), belowFade.mul(0.88)));
 
-      // 2. Dispersión Mie, disco solar HDR y rayos crepusculares radiales verdaderos desde uSunDir
-      const mieBroad = pow(max(cosSun, 0.0), 9.0).mul(0.32);
-      const mieTight = pow(max(cosSun, 0.0), 72.0).mul(0.75);
-      const sunDisc = smoothstep(0.99905, 0.99968, cosSun).mul(9.8);
-      const sunHalo = smoothstep(0.994, 0.9996, cosSun).mul(1.45);
-      const sunRight = normalize(cross(vec3(0.0, 1.0, 0.0), uSunDir));
-      const sunUp = normalize(cross(uSunDir, sunRight));
-      const radialOffset = rd.sub(uSunDir.mul(cosSun));
-      const rayTheta = atan(dot(radialOffset, sunUp), dot(radialOffset, sunRight));
-      const rayBands = sin(rayTheta.mul(10.0).add(uWindOffset.x.mul(0.04))).mul(0.5).add(0.5)
-        .mul(sin(rayTheta.mul(17.0).sub(uWindOffset.z.mul(0.05))).mul(0.35).add(0.65));
-      const shafts = pow(max(cosSun, 0.0), 7.5).mul(smoothstep(0.18, 0.88, rayBands)).mul(0.34);
+      // 2. Dispersión Mie y disco solar HDR
+      const mieBroad = pow(max(cosSun, 0.0), 7.5).mul(0.32);
+      const mieTight = pow(max(cosSun, 0.0), 64.0).mul(0.82);
+      const sunDisc = smoothstep(0.99905, 0.99968, cosSun).mul(11.0);
+      const sunHalo = smoothstep(0.9935, 0.9996, cosSun).mul(1.65);
 
-      skyBase.addAssign(uSunColor.mul(mieBroad.add(mieTight).add(shafts).mul(mix(0.35, 1.0, smoothstep(-0.08, 0.14, y)))));
+      const aboveMask = mix(0.32, 1.0, smoothstep(-0.10, 0.14, y));
+      skyBase.addAssign(uSunColor.mul(mieBroad.add(mieTight).mul(aboveMask)));
       skyBase.addAssign(uSunColor.mul(sunDisc.add(sunHalo)).mul(smoothstep(-0.06, 0.02, y)));
 
-      // 3. Cirros y velos altos (arriba del horizonte)
+      // 3. Dos capas de cirros y velos altos (arriba del horizonte) para mayor profundidad atmosférica
       const finalCol = skyBase.toVar();
-      If(y.greaterThan(0.03), () => {
-        const tHigh = float(420.0).div(max(y, 0.06));
+      If(y.greaterThan(0.02), () => {
+        const tHigh = float(420.0).div(max(y, 0.055));
         const hp = uPlayerOffset.xz.mul(0.00018).add(rd.xz.mul(tHigh.mul(0.00055))).add(uWindOffset.xz.mul(0.00014));
-        const wisp = sampleHighWisps(hp).mul(smoothstep(0.03, 0.24, y)).mul(smoothstep(0.92, 0.35, y));
-        const wispCol = mix(uCloudMid, uCloudLit, float(0.65).add(pow(max(cosSun, 0.0), 4.0).mul(0.35)));
-        finalCol.assign(mix(finalCol, wispCol, wisp.mul(0.42).mul(clamp(uCloudCoverage.mul(1.1), 0.15, 1.0))));
+        const wisp1 = sampleHighWisps(hp).mul(smoothstep(0.02, 0.22, y)).mul(smoothstep(0.92, 0.34, y));
+        const hp2 = uPlayerOffset.xz.mul(0.00011).add(rd.xz.mul(tHigh.mul(0.00105))).add(uWindOffset.xz.mul(0.00024)).add(vec2(0.37, 0.61));
+        const wisp2 = sampleHighWisps(hp2).mul(smoothstep(0.04, 0.30, y)).mul(smoothstep(0.78, 0.25, y)).mul(0.45);
+        const wisp = clamp(wisp1.add(wisp2), 0.0, 1.0);
+        const sunTint = pow(max(cosSun, 0.0), 4.0);
+        const wispCol = mix(uCloudMid, uCloudLit, float(0.62).add(sunTint.mul(0.38))).add(uCloudSilver.mul(sunTint.mul(0.22)));
+        finalCol.assign(mix(finalCol, wispCol, wisp.mul(0.46).mul(clamp(uCloudCoverage.mul(1.12), 0.15, 1.0))));
       });
 
       // 4. Raymarching volumétrico del mar infinito de cúmulos bajo el horizonte
@@ -249,6 +249,45 @@ export class SkyAndCloudsSystem {
       // 5. Banda atmosférica más contenida en el horizonte
       const horizonBand = exp(abs(y.add(0.008)).mul(-18.0)).mul(0.22);
       finalCol.assign(mix(finalCol, mix(uFogColor, uSunColor, pow(max(cosSun, 0.0), 6.0).mul(0.38)), horizonBand));
+
+      // 6. Rayos crepusculares 3D volumétricos reales (raymarching atmosférico de 12 pasos con proyección solar coherente)
+      If(cosSun.greaterThan(0.15).and(uVolumetricRays.greaterThan(0.01)), () => {
+        const sunRight = normalize(cross(vec3(0.0, 1.0, 0.0), uSunDir));
+        const sunUp = normalize(cross(uSunDir, sunRight));
+        const jitterV = hashScreen(screenUV.mul(vec2(1280.0, 720.0)).add(vec2(31.0, 17.0)));
+        const stepSize = float(42.0);
+        const tRay = float(48.0).add(jitterV.mul(stepSize)).toVar();
+        const shaftAccum = float(0.0).toVar();
+
+        // Dirección angular 2D relativa al disco solar para modular los claros reales del dosel nuboso
+        const angX = dot(rd, sunRight);
+        const angY = dot(rd, sunUp);
+        const angNorm = normalize(vec2(angX, angY).add(vec2(0.0001, 0.0001)));
+
+        Loop({ start: int(0), end: int(12), type: 'int', condition: '<' }, () => {
+          // Posición 3D proyectada perpendicularmente a uSunDir -> haces paralelos 3D convergentes con paralaje real
+          const pWorld = uPlayerOffset.add(rd.mul(tRay));
+          const beamU = dot(pWorld, sunRight).mul(0.00185).add(angNorm.x.mul(0.28)).add(uWindOffset.x.mul(0.00032));
+          const beamV = dot(pWorld, sunUp).mul(0.00185).add(angNorm.y.mul(0.28)).add(uWindOffset.z.mul(0.00032));
+          const beamZ = float(0.32).add(tRay.mul(0.00012));
+
+          const cloudMask = texture3D(noiseTex, vec3(beamU, beamV, beamZ), float(0));
+          const rawBreak = cloudMask.r.mul(0.62).add(cloudMask.g.mul(0.38));
+          const cloudGap = smoothstep(0.44, 0.68, rawBreak);
+          const sharpShaft = pow(cloudGap, 2.8);
+
+          // Mayor dispersión en la bruma cálida cercana al horizonte y sobre el mar de nubes
+          const dustHeight = exp(max(pWorld.y.sub(14.0), 0.0).mul(-0.0042)).mul(0.70).add(0.30);
+          const distAtten = exp(tRay.mul(-0.00165));
+          shaftAccum.addAssign(sharpShaft.mul(dustHeight).mul(distAtten));
+          tRay.addAssign(stepSize);
+        });
+
+        const phaseV = hgPhase(cosSun, float(0.76)).mul(0.58).add(pow(max(cosSun, 0.0), 4.2).mul(0.55));
+        const coneMask = smoothstep(0.15, 0.62, cosSun).mul(smoothstep(-0.46, 0.05, y));
+        const shaftEnergy = shaftAccum.div(12.0).mul(phaseV).mul(coneMask).mul(uVolumetricRays).mul(3.4);
+        finalCol.addAssign(mix(uSunColor, uCloudSilver, 0.30).mul(shaftEnergy));
+      });
 
       return vec4(finalCol, 1.0);
     })();
@@ -446,6 +485,7 @@ export class SkyAndCloudsSystem {
     const q = QUALITY_TIERS[PARAMS.cloudQuality] || QUALITY_TIERS.medium;
     this.uCloudDensity.value = PARAMS.cloudDensity;
     this.uCloudCoverage.value = PARAMS.cloudCoverage;
+    this.uVolumetricRays.value = PARAMS.volumetricRays ?? 1.0;
     this.uSkySteps.value = q.skySteps;
     this.uCloudSteps.value = q.cloudSteps;
     this.updateSunDirection();

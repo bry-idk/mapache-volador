@@ -167,7 +167,31 @@ export class SkyAudio {
     }
   }
 
-  update(flightState, flapEnergy, elapsed, inThermal, nearIsland = false) {
+  triggerDragonResonance(elapsed) {
+    if (!this.enabled || !this.ctx || elapsed - (this.lastDragonChord || -10) < 5.5) return;
+    this.lastDragonChord = elapsed;
+    const now = this.ctx.currentTime;
+    const chord = [130.81, 196.0, 293.66]; // C3 + G3 + D4 quinta abierta majestuosa
+    for (let i = 0; i < chord.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.value = chord[i];
+      filter.type = 'lowpass';
+      filter.frequency.value = 460;
+      gain.gain.setValueAtTime(0.0, now);
+      gain.gain.linearRampToValueAtTime(i === 0 ? 0.055 : 0.032, now + 0.45);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      osc.start(now);
+      osc.stop(now + 3.5);
+    }
+  }
+
+  update(flightState, flapEnergy, elapsed, inThermal, nearIsland = false, nearDragon = false) {
     if (!this.enabled || !this.ctx) return;
     const t = this.ctx.currentTime;
     const speedFrac = Math.max(0, Math.min(1.6, (flightState.speed - 8) / 28));
@@ -185,5 +209,6 @@ export class SkyAudio {
 
     if (flightState.isRolling) this.triggerRollWhoosh(elapsed);
     if (inThermal || nearIsland) this.triggerThermalChime(elapsed);
+    if (nearDragon) this.triggerDragonResonance(elapsed);
   }
 }

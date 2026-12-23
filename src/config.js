@@ -5,8 +5,8 @@
 export const PRESETS = {
   golden: {
     label: 'Hora Dorada',
-    sunElevation: 20,
-    sunAzimuth: 224,
+    sunElevation: 14.5,
+    sunAzimuth: 206,
     exposure: 0.94,
     bloomStrength: 0.28,
     skyZenith: 0x091f4d,
@@ -126,7 +126,9 @@ export const PARAMS = {
   flightSpeed: 1.0,
   controlSensitivity: 1.0,
   cameraEffects: 1.0,
+  volumetricRays: 1.0,
   floatingIslands: true,
+  skyDragon: true,
   cameraMode: 'chase',
   audioEnabled: false
 };

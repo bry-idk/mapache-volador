@@ -10,6 +10,8 @@ import {
   normalize,
   pow,
   sin,
+  cos,
+  abs,
   uv,
   positionViewDirection,
   normalWorld,
@@ -20,77 +22,30 @@ import {
 import { PARAMS } from './config.js';
 
 /**
- * Capa larga (4.25 m) de terciopelo morado oscuro real con física aerodinámica
- * Verlet basada en la normal de cada vértice:
- * - 3 subpasos × 5 iteraciones de restricción
- * - Presión aerodinámica perpendicular (-drag * dot(vAir, N) * N) para ondas naturales
- * - Acoplamiento completo a turnRate, pitchRate, rollRate (toneles 360°) y speedAccel (sprint)
- * - Borde cola de golondrina/punta real con doble ribete dorado bordado y broche solar
+ * Construye una capa de tela Verlet independiente con malla, restricciones de distancia/flexión y buffers dinámicos.
  */
-export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
-  const cols = 20;
-  const rows = 36;
+function createClothLayer({
+  cols,
+  rows,
+  topWidth,
+  bottomWidth,
+  length,
+  widthExp = 0.84,
+  anchorOffsetFn,
+  hemShapeFn,
+  initialDrop = 0.16,
+  bendUStiffness = 0.15,
+  bendVStiffness = 0.26,
+  material,
+  castShadow = true
+}) {
   const totalVerts = cols * rows;
-  const topWidth = 0.58;
-  const bottomWidth = 1.82;
-  const capeLength = 4.25;
-
-  // --- Cuello acolchado (mantle) y broche de brújula dorada ---
-  const mantleGroup = new THREE.Group();
-  mantleGroup.position.set(0, 0.505, 0.01);
-  riderSpinePivot.add(mantleGroup);
-
-  const velvetTrimMat = new THREE.MeshPhysicalNodeMaterial({
-    color: 0x160529,
-    roughness: 0.78,
-    metalness: 0.05,
-    sheen: 0.72,
-    sheenRoughness: 0.46,
-    sheenColor: 0x521882
-  });
-
-  const goldMat = new THREE.MeshPhysicalNodeMaterial({
-    color: 0xd19f42,
-    metalness: 0.92,
-    roughness: 0.22,
-    clearcoat: 0.45
-  });
-
-  const collarMesh = new THREE.Mesh(new THREE.TorusGeometry(0.268, 0.052, 12, 28), velvetTrimMat);
-  collarMesh.rotation.x = Math.PI / 2 + 0.16;
-  collarMesh.scale.set(1.08, 0.96, 1.0);
-  collarMesh.position.set(0, 0.02, -0.02);
-  collarMesh.castShadow = true;
-  collarMesh.receiveShadow = true;
-  mantleGroup.add(collarMesh);
-
-  // Broche frontal dorado de estrella/brújula
-  const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.022, 16), goldMat);
-  clasp.rotation.x = Math.PI / 2;
-  clasp.position.set(0, -0.01, -0.265);
-  mantleGroup.add(clasp);
-
-  const claspGem = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.026, 1),
-    new THREE.MeshPhysicalNodeMaterial({ color: 0x7b2cbf, metalness: 0.1, roughness: 0.08, clearcoat: 1.0 })
-  );
-  claspGem.position.set(0, -0.01, -0.282);
-  mantleGroup.add(claspGem);
-
-  const claspRim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.010, 8, 20), goldMat);
-  claspRim.position.set(0, -0.01, -0.274);
-  mantleGroup.add(claspRim);
-
   const localAnchors = [];
   for (let i = 0; i < cols; i++) {
     const u = i / (cols - 1);
-    const x = (u - 0.5) * topWidth;
-    const z = 0.12 + Math.cos((u - 0.5) * Math.PI) * 0.06;
-    const y = 0.04 - Math.pow(Math.abs(u - 0.5) * 2.0, 2) * 0.026;
-    localAnchors.push(new THREE.Vector3(x, y, z));
+    localAnchors.push(anchorOffsetFn(u));
   }
 
-  // --- Geometría de tela de alta resolución con borde cola de golondrina/real ---
   const positions = new Float32Array(totalVerts * 3);
   const prevPositions = new Float32Array(totalVerts * 3);
   const uvs = new Float32Array(totalVerts * 2);
@@ -98,20 +53,18 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
 
   for (let j = 0; j < rows; j++) {
     const v = j / (rows - 1);
-    const rowWidth = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.84));
+    const rowWidth = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, widthExp));
     for (let i = 0; i < cols; i++) {
       const u = i / (cols - 1);
       const idx = j * cols + i;
       uvs[idx * 2 + 0] = u;
       uvs[idx * 2 + 1] = v;
 
-      // Escote elegante doble-onda (swallowtail suave) en el extremo final
-      const centerPeak = Math.sin(u * Math.PI) * 0.28;
-      const tailNotch = Math.exp(-Math.pow((u - 0.5) / 0.13, 2)) * 0.16;
-      const hemShape = v * (centerPeak - tailNotch);
-      const x = (u - 0.5) * rowWidth;
-      const y = 0.96 - v * 0.18;
-      const z = 0.06 + v * capeLength + hemShape;
+      const hemZ = hemShapeFn ? hemShapeFn(u, v) : 0;
+      const anchor = localAnchors[i];
+      const x = anchor.x + (u - 0.5) * (rowWidth - topWidth);
+      const y = 0.96 + anchor.y - v * initialDrop;
+      const z = 0.06 + anchor.z + v * length + hemZ;
 
       positions[idx * 3 + 0] = x;
       positions[idx * 3 + 1] = y;
@@ -132,15 +85,14 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     }
   }
 
-  const clothGeo = new THREE.BufferGeometry();
+  const geo = new THREE.BufferGeometry();
   const posAttr = new THREE.BufferAttribute(positions, 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
-  clothGeo.setAttribute('position', posAttr);
-  clothGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  clothGeo.setIndex(indices);
-  clothGeo.computeVertexNormals();
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
 
-  // --- Restricciones de distancia ---
   const constraints = [];
   const addConstraint = (a, b, stiffness) => {
     const dx = positions[b * 3] - positions[a * 3];
@@ -158,69 +110,377 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
         addConstraint(id, id + cols + 1, 0.72);
         addConstraint(id + 1, id + cols, 0.72);
       }
-      if (i + 2 < cols) addConstraint(id, id + 2, 0.16); // Pliegues ricos profundos
-      if (j + 2 < rows) addConstraint(id, id + cols * 2, 0.28);
+      if (i + 2 < cols) addConstraint(id, id + 2, bendUStiffness);
+      if (j + 2 < rows) addConstraint(id, id + cols * 2, bendVStiffness);
     }
   }
 
-  // --- Material AAA de terciopelo morado imperial oscuro en TSL ---
-  const clothMat = new THREE.MeshPhysicalNodeMaterial({
-    roughness: 0.84,
-    metalness: 0.03,
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+
+  return {
+    cols,
+    rows,
+    topWidth,
+    bottomWidth,
+    length,
+    widthExp,
+    initialDrop,
+    hemShapeFn,
+    localAnchors,
+    positions,
+    prevPositions,
+    posAttr,
+    geo,
+    constraints,
+    mesh
+  };
+}
+
+/**
+ * Capa imperial multicapa de diseño complejo (4 paños Verlet independientes + herrajes de latón):
+ * 1) Manto principal de terciopelo morado oscuro (4.45 m, 22×38) con brocado jacquard,
+ *    medallón estelar sutil y triple ribete metálico dorado sobre corte cola de golondrina.
+ * 2) Esclavina/manto superior de hombros (1.45 m, 18×16) con borde festoneado de 5 puntas y filigrana dorada.
+ * 3) Dos cintas/banderolas de seda violácea y oro (3.75 m y 3.45 m) que ondean de forma independiente.
+ * 4) Cuello alto ribeteado, hombreras con gemas amatista, cadenas doradas y broche de brújula.
+ *
+ * Física de viento mejorada:
+ * - Envolvente de ráfagas coherentes + ondas S viajeras + rizos oblicuos + aleteo Kármán en los bordes
+ * - Arrastre cuadrático y fricción tangencial relativos a la velocidad real de cada vértice
+ * - Separación entre capas para que la esclavina y cintas floten limpiamente sin atravesarse
+ */
+export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
+  // --- 1. CUELLO REAL, HOMBRERAS, CADENAS Y BROCHE DE BRÚJULA ---
+  const mantleGroup = new THREE.Group();
+  mantleGroup.position.set(0, 0.505, 0.01);
+  riderSpinePivot.add(mantleGroup);
+
+  const velvetTrimMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0x160529,
+    roughness: 0.78,
+    metalness: 0.05,
     sheen: 0.78,
     sheenRoughness: 0.42,
-    sheenColor: 0x5c1c90,
+    sheenColor: 0x5c1c90
+  });
+
+  const goldMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0xd6a545,
+    metalness: 0.94,
+    roughness: 0.20,
+    clearcoat: 0.50
+  });
+
+  const amethystGemMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0x8932d6,
+    emissive: new THREE.Color(0x3a0f66),
+    metalness: 0.12,
+    roughness: 0.06,
+    clearcoat: 1.0
+  });
+
+  // Cuello principal acolchado + ribete dorado superior
+  const collarMesh = new THREE.Mesh(new THREE.TorusGeometry(0.268, 0.050, 12, 28), velvetTrimMat);
+  collarMesh.rotation.x = Math.PI / 2 + 0.16;
+  collarMesh.scale.set(1.08, 0.96, 1.0);
+  collarMesh.position.set(0, 0.02, -0.02);
+  collarMesh.castShadow = true;
+  collarMesh.receiveShadow = true;
+  mantleGroup.add(collarMesh);
+
+  // Cuello alto trasero erguido estilo aventurero real (perfil estilizado que deja ver la hebilla de los lentes)
+  const highCollar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.288, 0.264, 0.088, 22, 1, true, -Math.PI * 0.58, Math.PI * 1.16),
+    velvetTrimMat
+  );
+  highCollar.position.set(0, 0.056, 0.018);
+  highCollar.rotation.x = -0.16;
+  highCollar.castShadow = true;
+  mantleGroup.add(highCollar);
+
+  const collarPiping = new THREE.Mesh(
+    new THREE.TorusGeometry(0.286, 0.008, 8, 22, Math.PI * 1.16),
+    goldMat
+  );
+  collarPiping.rotation.x = Math.PI / 2 - 0.16;
+  collarPiping.rotation.z = -Math.PI * 0.08;
+  collarPiping.position.set(0, 0.098, 0.026);
+  mantleGroup.add(collarPiping);
+
+  // Hombreras metálicas bordadas con gemas amatista y cadenas doradas hacia el broche central
+  for (const side of [-1, 1]) {
+    const epaulette = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 10), goldMat);
+    epaulette.scale.set(1.05, 0.42, 1.38);
+    epaulette.position.set(side * 0.265, 0.032, -0.005);
+    epaulette.rotation.z = side * -0.26;
+    epaulette.castShadow = true;
+    mantleGroup.add(epaulette);
+
+    const epGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 1), amethystGemMat);
+    epGem.scale.set(0.9, 0.6, 1.2);
+    epGem.position.set(side * 0.272, 0.052, -0.005);
+    mantleGroup.add(epGem);
+
+    // Cadena dorada colgante desde cada hombrera al broche frontal
+    const chainCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.245, 0.022, -0.065),
+      new THREE.Vector3(side * 0.165, -0.032, -0.215),
+      new THREE.Vector3(side * 0.052, -0.014, -0.268)
+    ]);
+    const chain = new THREE.Mesh(new THREE.TubeGeometry(chainCurve, 12, 0.0068, 6, false), goldMat);
+    mantleGroup.add(chain);
+  }
+
+  // Broche frontal dorado de estrella/brújula con gema amatista
+  const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.022, 16), goldMat);
+  clasp.rotation.x = Math.PI / 2;
+  clasp.position.set(0, -0.01, -0.268);
+  mantleGroup.add(clasp);
+
+  const claspGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 1), amethystGemMat);
+  claspGem.position.set(0, -0.01, -0.285);
+  mantleGroup.add(claspGem);
+
+  const claspRim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.010, 8, 20), goldMat);
+  claspRim.position.set(0, -0.01, -0.276);
+  mantleGroup.add(claspRim);
+
+  // --- 2. MATERIALES TSL MULTICAPA (BROCADO REAL + ESCLAVINA + CINTAS DE SEDA) ---
+
+  // A. Material del manto principal: terciopelo imperial + brocado jacquard + triple borde metálico dorado
+  const mainClothMat = new THREE.MeshPhysicalNodeMaterial({
+    roughness: 0.84,
+    metalness: 0.03,
+    sheen: 0.80,
+    sheenRoughness: 0.40,
+    sheenColor: 0x62209a,
     side: THREE.DoubleSide
   });
 
-  const computeTrimMask = Fn(() => {
+  const computeMainTrimMask = Fn(() => {
     const uC = uv().x;
     const vC = uv().y;
     const hemDist = float(1.0).sub(vC);
     const sideDist = mix(uC, float(1.0).sub(uC), smoothstep(0.49, 0.51, uC));
-    const goldBand1 = smoothstep(0.058, 0.042, hemDist).mul(smoothstep(0.022, 0.034, hemDist));
-    const goldBand2 = smoothstep(0.088, 0.078, hemDist).mul(smoothstep(0.068, 0.074, hemDist));
+
+    // Triple ribete ornamental en el borde inferior
+    const goldBand1 = smoothstep(0.054, 0.040, hemDist).mul(smoothstep(0.018, 0.029, hemDist));
+    const goldBand2 = smoothstep(0.082, 0.073, hemDist).mul(smoothstep(0.063, 0.070, hemDist));
+    const goldBand3 = smoothstep(0.112, 0.104, hemDist).mul(smoothstep(0.095, 0.101, hemDist)).mul(0.75);
     const goldSide = smoothstep(0.030, 0.015, sideDist).mul(smoothstep(0.005, 0.011, sideDist));
-    return clamp(goldBand1.add(goldBand2.mul(0.78)).add(goldSide.mul(0.78)), 0.0, 1.0);
+    // Filigrana geométrica entre bandas 1 y 2
+    const chevronWave = abs(sin(uC.mul(44.0))).mul(0.018);
+    const filigree = smoothstep(0.009, 0.002, abs(hemDist.sub(float(0.050).add(chevronWave)))).mul(0.85);
+    // Motivo central sutil de brújula/estrella en la espalda baja del manto
+    const du = uC.sub(0.5).mul(2.4);
+    const dv = vC.sub(0.62).mul(4.0);
+    const rStar = pow(du.mul(du).add(dv.mul(dv)).max(0.0001), 0.5);
+    const starRing = smoothstep(0.036, 0.010, abs(rStar.sub(0.24)))
+      .mul(smoothstep(0.32, 0.18, rStar));
+    const crossAxis = smoothstep(0.028, 0.006, abs(du)).add(smoothstep(0.028, 0.006, abs(dv)))
+      .mul(smoothstep(0.34, 0.04, rStar));
+    const emblem = clamp(starRing.add(crossAxis.mul(0.75)), 0.0, 1.0).mul(0.72);
+
+    return clamp(
+      goldBand1.add(goldBand2.mul(0.85)).add(goldBand3).add(goldSide.mul(0.82)).add(filigree).add(emblem),
+      0.0,
+      1.0
+    );
   });
 
-  clothMat.colorNode = Fn(() => {
+  mainClothMat.colorNode = Fn(() => {
     const uC = uv().x;
     const vC = uv().y;
 
-    const weave = mx_noise_float(vec3(uC.mul(52.0), vC.mul(88.0), 1.5)).mul(0.09).add(0.95);
-    const outerPurple = mix(vec3(0.032, 0.007, 0.074), vec3(0.084, 0.018, 0.164), smoothstep(0.0, 0.88, vC));
-    const innerPlum = vec3(0.024, 0.005, 0.052);
-    // El sombreado de los pliegues proviene ahora de las normales físicas reales de la malla
-    const baseVelvet = select(frontFacing, outerPurple, innerPlum).mul(weave).toVar();
+    const weave = mx_noise_float(vec3(uC.mul(58.0), vC.mul(96.0), 1.5)).mul(0.09).add(0.95);
+    // Brocado jacquard sutil de hojas/rombos en el terciopelo
+    const damask = sin(uC.mul(32.0).add(sin(vC.mul(48.0)).mul(0.7))).mul(cos(vC.mul(42.0))).mul(0.5).add(0.5);
+    const brocadeLift = mix(float(0.86), float(1.16), smoothstep(0.38, 0.78, damask));
 
-    // Doble ribete dorado bordado metálico en el extremo y laterales
-    const diamondPattern = sin(uC.mul(64.0)).mul(sin(vC.mul(92.0))).mul(0.5).add(0.5);
-    const trimMask = computeTrimMask();
-    const goldCol = mix(vec3(0.56, 0.39, 0.13), vec3(0.94, 0.75, 0.28), diamondPattern);
+    const outerPurple = mix(vec3(0.028, 0.006, 0.068), vec3(0.088, 0.019, 0.174), smoothstep(0.0, 0.90, vC));
+    const innerWine = mix(vec3(0.042, 0.007, 0.046), vec3(0.082, 0.014, 0.072), vC);
+    const baseVelvet = select(frontFacing, outerPurple.mul(brocadeLift), innerWine).mul(weave).toVar();
+
+    const trimMask = computeMainTrimMask();
+    const diamondPattern = sin(uC.mul(72.0)).mul(sin(vC.mul(104.0))).mul(0.5).add(0.5);
+    const goldCol = mix(vec3(0.58, 0.40, 0.13), vec3(0.96, 0.78, 0.30), diamondPattern);
     baseVelvet.assign(mix(baseVelvet, goldCol, trimMask.mul(0.96)));
 
-    // Sheen contenido + translucidez amatista a contraluz
     const N = normalize(normalWorld);
     const V = normalize(positionViewDirection);
     const ndv = clamp(dot(N, V).abs(), 0.0, 1.0);
-    const sheenRim = pow(float(1.0).sub(ndv), 3.0).mul(0.16);
+    const sheenRim = pow(float(1.0).sub(ndv), 2.9).mul(0.18);
     const backLight = pow(clamp(dot(V.negate(), sunDirUniform), 0.0, 1.0), 3.0).mul(smoothstep(0.18, 0.92, vC));
-    const sssAmethyst = vec3(0.30, 0.08, 0.45).mul(backLight.mul(0.38));
+    const sssAmethyst = vec3(0.32, 0.08, 0.48).mul(backLight.mul(0.40));
 
-    return baseVelvet.add(vec3(0.24, 0.09, 0.38).mul(sheenRim).mul(float(1.0).sub(trimMask))).add(sssAmethyst);
+    return baseVelvet.add(vec3(0.25, 0.09, 0.42).mul(sheenRim).mul(float(1.0).sub(trimMask))).add(sssAmethyst);
   })();
+  mainClothMat.metalnessNode = Fn(() => mix(float(0.03), float(0.90), computeMainTrimMask()))();
+  mainClothMat.roughnessNode = Fn(() => mix(float(0.84), float(0.22), computeMainTrimMask()))();
 
-  clothMat.metalnessNode = Fn(() => mix(float(0.03), float(0.88), computeTrimMask()))();
-  clothMat.roughnessNode = Fn(() => mix(float(0.84), float(0.24), computeTrimMask()))();
+  // B. Material de la esclavina superior (capa intermedia más oscura con filigrana dorada de cheurón)
+  const mantleClothMat = new THREE.MeshPhysicalNodeMaterial({
+    roughness: 0.78,
+    metalness: 0.04,
+    sheen: 0.85,
+    sheenRoughness: 0.36,
+    sheenColor: 0x7b33bf,
+    side: THREE.DoubleSide
+  });
 
-  const mesh = new THREE.Mesh(clothGeo, clothMat);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  const computeMantleTrimMask = Fn(() => {
+    const uC = uv().x;
+    const vC = uv().y;
+    const hemDist = float(1.0).sub(vC);
+    const sideDist = mix(uC, float(1.0).sub(uC), smoothstep(0.49, 0.51, uC));
+    const hemGold = smoothstep(0.088, 0.062, hemDist).mul(smoothstep(0.018, 0.042, hemDist));
+    const innerLine = smoothstep(0.145, 0.130, hemDist).mul(smoothstep(0.112, 0.125, hemDist)).mul(0.82);
+    const sideGold = smoothstep(0.042, 0.020, sideDist).mul(smoothstep(0.004, 0.014, sideDist));
+    return clamp(hemGold.add(innerLine).add(sideGold.mul(0.85)), 0.0, 1.0);
+  });
 
-  // Colisionadores a lo largo del mapache, montura y todo el abdomen de la libélula
+  mantleClothMat.colorNode = Fn(() => {
+    const uC = uv().x;
+    const vC = uv().y;
+    const weave = mx_noise_float(vec3(uC.mul(48.0), vC.mul(48.0), 3.1)).mul(0.08).add(0.95);
+    const indigoVelvet = mix(vec3(0.020, 0.008, 0.056), vec3(0.052, 0.015, 0.128), vC);
+    const lining = vec3(0.056, 0.012, 0.068);
+    const baseCol = select(frontFacing, indigoVelvet, lining).mul(weave).toVar();
+
+    const trimMask = computeMantleTrimMask();
+    const sparkle = sin(uC.mul(58.0)).mul(cos(vC.mul(42.0))).mul(0.5).add(0.5);
+    const goldCol = mix(vec3(0.62, 0.44, 0.14), vec3(0.98, 0.82, 0.34), sparkle);
+    baseCol.assign(mix(baseCol, goldCol, trimMask.mul(0.96)));
+
+    const N = normalize(normalWorld);
+    const V = normalize(positionViewDirection);
+    const ndv = clamp(dot(N, V).abs(), 0.0, 1.0);
+    const rim = pow(float(1.0).sub(ndv), 2.7).mul(0.22);
+    return baseCol.add(vec3(0.32, 0.12, 0.52).mul(rim).mul(float(1.0).sub(trimMask)));
+  })();
+  mantleClothMat.metalnessNode = Fn(() => mix(float(0.04), float(0.92), computeMantleTrimMask()))();
+  mantleClothMat.roughnessNode = Fn(() => mix(float(0.78), float(0.20), computeMantleTrimMask()))();
+
+  // C. Material de las cintas/banderolas inferiores de seda amatista con borde dorado
+  const ribbonMat = new THREE.MeshPhysicalNodeMaterial({
+    roughness: 0.46,
+    metalness: 0.08,
+    sheen: 0.90,
+    sheenRoughness: 0.30,
+    sheenColor: 0x9b4de0,
+    side: THREE.DoubleSide
+  });
+
+  const computeRibbonTrim = Fn(() => {
+    const uC = uv().x;
+    const vC = uv().y;
+    const edge = mix(uC, float(1.0).sub(uC), smoothstep(0.49, 0.51, uC));
+    const sideLine = smoothstep(0.18, 0.06, edge);
+    const tipBand = smoothstep(0.90, 0.96, vC).mul(smoothstep(1.0, 0.97, vC));
+    return clamp(sideLine.mul(0.75).add(tipBand), 0.0, 1.0);
+  });
+
+  ribbonMat.colorNode = Fn(() => {
+    const vC = uv().y;
+    const silkCol = mix(vec3(0.068, 0.015, 0.145), vec3(0.155, 0.036, 0.275), smoothstep(0.0, 0.95, vC));
+    const trim = computeRibbonTrim();
+    const gold = vec3(0.92, 0.72, 0.25);
+    const base = mix(silkCol, gold, trim.mul(0.90));
+    const N = normalize(normalWorld);
+    const V = normalize(positionViewDirection);
+    const backLight = pow(clamp(dot(V.negate(), sunDirUniform), 0.0, 1.0), 2.4).mul(smoothstep(0.15, 0.9, vC));
+    return base.add(vec3(0.42, 0.14, 0.62).mul(backLight.mul(0.45)));
+  })();
+  ribbonMat.metalnessNode = Fn(() => mix(float(0.08), float(0.86), computeRibbonTrim()))();
+  ribbonMat.roughnessNode = Fn(() => mix(float(0.46), float(0.24), computeRibbonTrim()))();
+
+  // --- 3. CONSTRUCCIÓN DE LOS 4 PAÑOS VERLET ---
+
+  // Capa 1: Manto principal (4.45 m)
+  const mainLayer = createClothLayer({
+    cols: 22,
+    rows: 38,
+    topWidth: 0.58,
+    bottomWidth: 1.92,
+    length: 4.45,
+    widthExp: 0.84,
+    initialDrop: 0.18,
+    bendUStiffness: 0.15,
+    bendVStiffness: 0.24,
+    material: mainClothMat,
+    castShadow: true,
+    anchorOffsetFn: (u) => new THREE.Vector3(
+      (u - 0.5) * 0.58,
+      0.035 - Math.pow(Math.abs(u - 0.5) * 2.0, 2) * 0.026,
+      0.12 + Math.cos((u - 0.5) * Math.PI) * 0.06
+    ),
+    hemShapeFn: (u, v) => {
+      const centerPeak = Math.sin(u * Math.PI) * 0.34;
+      const tailNotch = Math.exp(-Math.pow((u - 0.5) / 0.12, 2)) * 0.22;
+      const sideWings = Math.exp(-Math.pow((Math.abs(u - 0.5) - 0.34) / 0.10, 2)) * 0.12;
+      return v * (centerPeak - tailNotch + sideWings);
+    }
+  });
+
+  // Capa 2: Esclavina superior festoneada de 5 puntas (1.62 m) sobre los hombros
+  const shoulderLayer = createClothLayer({
+    cols: 18,
+    rows: 16,
+    topWidth: 0.62,
+    bottomWidth: 1.44,
+    length: 1.62,
+    widthExp: 0.80,
+    initialDrop: 0.14,
+    bendUStiffness: 0.20,
+    bendVStiffness: 0.28,
+    material: mantleClothMat,
+    castShadow: true,
+    anchorOffsetFn: (u) => new THREE.Vector3(
+      (u - 0.5) * 0.62,
+      0.052 - Math.pow(Math.abs(u - 0.5) * 2.0, 2) * 0.024,
+      0.132 + Math.cos((u - 0.5) * Math.PI) * 0.055
+    ),
+    hemShapeFn: (u, v) => {
+      // 5 puntas festoneadas estilo pétalo/ala de explorador real
+      const scallops = Math.pow(Math.abs(Math.sin(u * Math.PI * 2.5)), 1.25) * 0.26;
+      const centerDrop = Math.sin(u * Math.PI) * 0.16;
+      return v * (scallops + centerDrop);
+    }
+  });
+
+  // Capa 3A & 3B: Dos cintas/banderolas de seda independientes a ambos lados bajo el manto
+  const makeRibbonLayer = (side, len) =>
+    createClothLayer({
+      cols: 5,
+      rows: 26,
+      topWidth: 0.15,
+      bottomWidth: 0.25,
+      length: len,
+      widthExp: 0.72,
+      initialDrop: 0.26,
+      bendUStiffness: 0.22,
+      bendVStiffness: 0.18,
+      material: ribbonMat,
+      castShadow: false,
+      anchorOffsetFn: (u) => new THREE.Vector3(
+        side * 0.26 + (u - 0.5) * 0.15,
+        0.002,
+        0.12 + (1.0 - Math.abs(u - 0.5) * 2.0) * 0.03
+      ),
+      hemShapeFn: (u, v) => v * (side > 0 ? u : 1.0 - u) * 0.28
+    });
+
+  const ribbonLeft = makeRibbonLayer(-1, 3.65);
+  const ribbonRight = makeRibbonLayer(1, 3.35);
+
+  const allLayers = [mainLayer, shoulderLayer, ribbonLeft, ribbonRight];
+
+  // Colisionadores a lo largo de cabeza, cuerpo, montura y abdomen de la libélula
   const colliders = [
+    { x: 0, y: 1.08, z: -0.08, r: 0.34 },
     { x: 0, y: 0.72, z: 0.08, r: 0.29 },
     { x: 0, y: 0.44, z: 0.06, r: 0.34 },
     { x: 0, y: 0.24, z: 0.36, r: 0.28 },
@@ -234,28 +494,20 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
   let attached = false;
   let prevSpeed = 16.5;
 
-  function resetToAnchors(dragonflyRoot) {
-    if (!attached) {
-      dragonflyRoot.add(mesh);
-      attached = true;
-    }
-    dragonflyRoot.updateMatrixWorld(true);
-    mantleGroup.updateMatrixWorld(true);
-    tmpInvRoot.copy(dragonflyRoot.matrixWorld).invert();
-
+  function resetLayer(layer, yBias = 0, xBias = 0) {
+    const { cols, rows, topWidth, bottomWidth, length, widthExp, initialDrop, hemShapeFn, localAnchors, positions, prevPositions } = layer;
     for (let j = 0; j < rows; j++) {
       const v = j / (rows - 1);
-      const rowWidth = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, 0.84));
+      const rowWidth = THREE.MathUtils.lerp(topWidth, bottomWidth, Math.pow(v, widthExp));
       for (let i = 0; i < cols; i++) {
         const u = i / (cols - 1);
         const idx = j * cols + i;
         tmpAnchor.copy(localAnchors[i]).applyMatrix4(mantleGroup.matrixWorld).applyMatrix4(tmpInvRoot);
-        const centerPeak = Math.sin(u * Math.PI) * 0.28;
-        const tailNotch = Math.exp(-Math.pow((u - 0.5) / 0.13, 2)) * 0.16;
-        const drape = Math.sin(u * Math.PI * 6.0) * 0.095 * v;
-        const x = (u - 0.5) * rowWidth;
-        const y = tmpAnchor.y - v * 0.16 + Math.sin(v * Math.PI * 1.3) * 0.11 + drape;
-        const z = tmpAnchor.z + v * capeLength + v * (centerPeak - tailNotch);
+        const hemZ = hemShapeFn ? hemShapeFn(u, v) : 0;
+        const drape = Math.sin(u * Math.PI * 5.0 + v * 2.5) * 0.055 * v;
+        const x = tmpAnchor.x + (u - 0.5) * (rowWidth - topWidth) + xBias * v;
+        const y = tmpAnchor.y - v * initialDrop + yBias * v + Math.sin(v * Math.PI * 1.35) * 0.06 + drape;
+        const z = tmpAnchor.z + v * length + hemZ;
 
         positions[idx * 3 + 0] = x;
         positions[idx * 3 + 1] = y;
@@ -265,41 +517,71 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
         prevPositions[idx * 3 + 2] = z;
       }
     }
+    layer.posAttr.needsUpdate = true;
+    layer.geo.computeVertexNormals();
   }
 
-  function update(dt, elapsed, dragonflyRoot, riderRoot, flightState, wingState) {
-    if (!attached) resetToAnchors(dragonflyRoot);
-    const safeDt = Math.min(dt, 0.033);
-
+  function resetToAnchors(dragonflyRoot) {
+    if (!attached) {
+      for (const layer of allLayers) dragonflyRoot.add(layer.mesh);
+      attached = true;
+    }
     dragonflyRoot.updateMatrixWorld(true);
     mantleGroup.updateMatrixWorld(true);
     tmpInvRoot.copy(dragonflyRoot.matrixWorld).invert();
 
-    const relSpeed = Math.max(10, flightState.speed);
-    const speedNorm = THREE.MathUtils.clamp((relSpeed - 10) / 26, 0, 1.4);
-    const sprintEnergy = flightState.sprintEnergy || 0;
-    const windMul = PARAMS.capeWind;
-    const downwash = wingState ? wingState.downwashPulse : 0;
-    const turnInertX = THREE.MathUtils.clamp(-(flightState.turnRate || 0) * 7.8, -12.0, 12.0);
-    const rollRate = flightState.rollRate || 0;
-    const pitchInertY = THREE.MathUtils.clamp(-(flightState.pitchRate || 0) * 3.8, -5.5, 5.5);
-    const speedAccel = THREE.MathUtils.clamp((relSpeed - prevSpeed) / Math.max(0.008, safeDt), -18, 28);
-    prevSpeed = relSpeed;
+    resetLayer(mainLayer, 0.0, 0.0);
+    resetLayer(shoulderLayer, 0.055, 0.0);
+    resetLayer(ribbonLeft, -0.14, -0.34);
+    resetLayer(ribbonRight, -0.14, 0.34);
+  }
 
-    const subSteps = 3;
+  /**
+   * Solver Verlet aerodinámico con ráfagas coherentes, ondas S viajeras, rizos oblicuos y aleteo Kármán.
+   */
+  function stepLayer(layer, params) {
+    const {
+      subSteps,
+      iterations,
+      safeDt,
+      elapsed,
+      relSpeed,
+      speedNorm,
+      sprintEnergy,
+      windMul,
+      gustEnv,
+      downwash,
+      turnInertX,
+      rollRate,
+      pitchInertY,
+      speedAccel,
+      damping,
+      phaseShift,
+      waveScale,
+      flutterAmp,
+      liftBias,
+      lateralSplay,
+      zTensionScale,
+      minFloorYOffset,
+      overLayer,
+      underLayer
+    } = params;
+
+    const { cols, rows, localAnchors, positions, prevPositions, constraints } = layer;
     const subDt = safeDt / subSteps;
     const dtSq = subDt * subDt;
-    const damping = 0.968;
     const invSubDt = 1.0 / Math.max(0.002, subDt);
+    const waveSpeed = (5.8 + relSpeed * 0.17 * windMul) * (0.92 + gustEnv * 0.18);
 
     for (let s = 0; s < subSteps; s++) {
-      // Integración Verlet con presión aerodinámica real relativa a la velocidad del vértice
       for (let j = 1; j < rows; j++) {
         const v = j / (rows - 1);
-        const env = Math.pow(v, 1.08);
+        const env = Math.pow(v, 1.15);
+        const edgeTailEnv = v * v;
 
         for (let i = 0; i < cols; i++) {
           const u = i / (cols - 1);
+          const edgeDist = Math.abs(u - 0.5) * 2.0; // 0 centro -> 1 borde lateral
           const idx = j * cols + i;
           const p3 = idx * 3;
 
@@ -315,7 +597,6 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
           const vy = rawVy * damping;
           const vz = rawVz * damping;
 
-          // Velocidad del vértice para arrastre relativo (evita tabla rígida)
           const vClothX = rawVx * invSubDt;
           const vClothY = rawVy * invSubDt;
           const vClothZ = rawVz * invSubDt;
@@ -324,7 +605,7 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
           prevPositions[p3 + 1] = py;
           prevPositions[p3 + 2] = pz;
 
-          // Estimar normal local por diferencias finitas
+          // Normal local por diferencias finitas
           const iL = Math.max(0, i - 1);
           const iR = Math.min(cols - 1, i + 1);
           const jU = Math.max(0, j - 1);
@@ -350,32 +631,62 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
           ny /= nLen;
           nz /= nLen;
 
-          // Ondas S viajeras longitudinales + ondeo lateral del borde cola de golondrina
-          const sWave = Math.sin(elapsed * (5.2 + speedNorm * 4.5) - v * 6.8) * (7.5 + sprintEnergy * 4.5) * env;
-          const tipFlutter = Math.sin(elapsed * (9.5 + speedNorm * 5.0) - v * 11.2 + (u - 0.5) * 4.2) * (3.6 + sprintEnergy * 2.8) * env * env;
-          const gust = Math.sin(elapsed * (6.4 + speedNorm * 5.5) - v * 8.6 + (u - 0.5) * 4.8);
-          const gust2 = Math.cos(elapsed * (11.6 + speedNorm * 6.2) - v * 13.8 - u * 6.2);
-          const pleat = Math.sin(u * Math.PI * 6.0 + elapsed * 2.4 - v * 2.8) * (6.2 + sprintEnergy * 4.2);
-          const flapVortex = Math.sin(elapsed * 22.0 - v * 5.2) * downwash * 2.8;
+          // Campo de viento turbulento multi-octava (ondas S viajeras + rizos oblicuos + aleteo Kármán)
+          const tPhase = elapsed * waveSpeed + phaseShift;
+          const sWave = Math.sin(tPhase - v * 6.8) * (4.8 + sprintEnergy * 3.2) * waveScale * gustEnv * env;
+          const obliqueCrease = Math.sin(tPhase * 0.85 - v * 8.6 + (u - 0.5) * 5.8) * (2.8 + sprintEnergy * 2.1) * waveScale * gustEnv * env;
+          const karmanWhip =
+            Math.sin(elapsed * (14.0 + speedNorm * 7.8) + phaseShift * 1.7 - v * 14.8 + (u - 0.5) * 6.6) *
+            flutterAmp *
+            (0.42 + edgeDist * 0.78) *
+            (1.0 + sprintEnergy * 0.65) *
+            gustEnv *
+            edgeTailEnv;
+          const softPleat = Math.sin(u * Math.PI * 5.0 + elapsed * 2.2 - v * 2.8 + phaseShift) * (2.6 + sprintEnergy * 1.6) * waveScale * env;
+          const flapVortex = Math.sin(elapsed * 22.0 - v * 5.4 + phaseShift) * downwash * 2.4 * env;
 
-          const airX = turnInertX * 0.42 + Math.sin(elapsed * 3.8 - v * 5.2 + u * 2.8) * (2.9 + sprintEnergy * 2.4) * env - vClothX * 0.35;
-          const airY = (sWave * 0.55 + gust * (4.8 + sprintEnergy * 3.8) + gust2 * 2.2) * env - vClothY * 0.35;
-          const airZ = (9.5 + relSpeed * 0.34 + speedAccel * 0.28) * windMul - vClothZ * 0.35;
+          // Velocidad relativa del aire respecto a la tela (fuerte arrastre hacia atrás +Z por vuelo rápido)
+          const relAirX =
+            turnInertX * 0.45 +
+            lateralSplay * env +
+            Math.sin(elapsed * 3.6 + phaseShift - v * 5.0 + u * 3.0) * (2.6 + sprintEnergy * 2.0) * gustEnv * env -
+            vClothX * 0.38;
+          const relAirY =
+            (sWave * 0.45 + obliqueCrease * 0.42 + karmanWhip * 0.40) -
+            vClothY * 0.42;
+          const relAirZ =
+            (15.5 + relSpeed * 0.55 + speedAccel * 0.32) * windMul * zTensionScale * (0.88 + gustEnv * 0.22) -
+            vClothZ * 0.36;
 
-          // Presión normal perpendicular al paño relativa al aire
-          const vDotN = airX * nx + airY * ny + airZ * nz;
-          const aeroScale = 0.58 + 0.42 * v;
-          const pressX = nx * vDotN * aeroScale * 0.68;
-          const pressY = ny * vDotN * aeroScale * 0.68;
-          const pressZ = nz * vDotN * aeroScale * 0.28;
+          // Arrastre aerodinámico normal + fricción tangencial sutil
+          const vDotN = relAirX * nx + relAirY * ny + relAirZ * nz;
+          const dragScale = (0.52 + 0.48 * v) * 0.55;
+          const pressX = nx * vDotN * dragScale + (relAirX - nx * vDotN) * 0.08;
+          const pressY = ny * vDotN * dragScale + (relAirY - ny * vDotN) * 0.08;
+          const pressZ = nz * vDotN * dragScale * 0.40 + (relAirZ - nz * vDotN) * 0.16;
 
-          // Inercia helicoidal y expansión centrífuga espectacular en toneles 360°
-          const spiralX = -rollRate * (py - 0.85) * 4.2 * env + Math.abs(rollRate) * (u - 0.5) * 4.5 * env;
+          // Inercia helicoidal y expansión centrífuga en toneles 360°
+          const spiralX = -rollRate * (py - 0.85) * 4.2 * env + Math.abs(rollRate) * (u - 0.5) * 4.4 * env;
           const spiralY = rollRate * px * 4.2 * env;
 
-          const fx = turnInertX * env + pressX + spiralX + tipFlutter * 0.42 + Math.sin(elapsed * 3.4 - v * 4.8 + u * 3.2) * 2.8 * env * windMul;
-          const fy = -2.8 + 1.85 * (0.4 + 0.6 * speedNorm) + pitchInertY * env + pressY + spiralY + (sWave + tipFlutter * 0.65 + pleat + flapVortex + gust * 3.2) * windMul;
-          const fz = (9.5 + relSpeed * 0.34 + speedAccel * 0.28) * windMul * (0.62 + 0.38 * v) + pressZ;
+          const fx =
+            turnInertX * env +
+            lateralSplay * 0.85 * env +
+            pressX +
+            spiralX +
+            karmanWhip * 0.46 +
+            Math.sin(elapsed * 3.4 + phaseShift - v * 5.0 + u * 3.4) * 2.4 * gustEnv * env * windMul;
+          const fy =
+            -3.35 +
+            liftBias +
+            1.45 * (0.35 + 0.65 * speedNorm) +
+            pitchInertY * env +
+            pressY +
+            spiralY +
+            (sWave + obliqueCrease * 0.72 + karmanWhip * 0.65 + softPleat + flapVortex) * windMul;
+          const fz =
+            (16.2 + relSpeed * 0.56 + speedAccel * 0.30) * windMul * zTensionScale * (0.62 + 0.38 * v) +
+            pressZ;
 
           positions[p3] = px + vx + fx * dtSq;
           positions[p3 + 1] = py + vy + fy * dtSq;
@@ -383,8 +694,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
         }
       }
 
-      // 5 iteraciones de restricciones y colisión suave
-      for (let iter = 0; iter < 5; iter++) {
+      // Iteraciones de restricciones + colisiones + bandas limpias de separación entre capas
+      for (let iter = 0; iter < iterations; iter++) {
         for (let i = 0; i < cols; i++) {
           tmpAnchor.copy(localAnchors[i]).applyMatrix4(mantleGroup.matrixWorld).applyMatrix4(tmpInvRoot);
           positions[i * 3 + 0] = tmpAnchor.x;
@@ -425,15 +736,22 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
           }
         }
 
-        // Colisiones suaves solo donde toca el cuerpo (permite ondeo libre lateral)
+        // Colisiones suaves con cabeza/cuerpo/abdomen y separación orgánica entre capas
         for (let j = 1; j < rows; j++) {
           const v = j / (rows - 1);
-          const minCenterFloorY = 0.22 - v * 0.10;
+          const minCenterFloorY = 0.22 + minFloorYOffset - v * 0.10;
+          const refLayer = overLayer || underLayer;
+          const refJ = refLayer ? Math.min(refLayer.rows - 1, Math.round(v * (layer.length / refLayer.length) * (refLayer.rows - 1))) : 0;
+
           for (let i = 0; i < cols; i++) {
             const p3 = (j * cols + i) * 3;
             let px = positions[p3];
             let py = positions[p3 + 1];
             let pz = positions[p3 + 2];
+
+            // Nunca dejar que una tela vuelva hacia delante sobre la nuca del mapache
+            const minZ = 0.08 + v * 0.28;
+            if (pz < minZ) pz = minZ;
 
             for (let c = 0; c < colliders.length; c++) {
               const col = colliders[c];
@@ -449,9 +767,36 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
                 pz += (dz / d) * push;
               }
             }
+
             if (Math.abs(px) < 0.35 && pz > 0.2 && pz < 3.4 && py < minCenterFloorY) {
               py = minCenterFloorY;
             }
+
+            // Esclavina superior: flota limpiamente 5..24 cm por encima del manto principal sin volarse hacia arriba
+            if (overLayer) {
+              const u = i / (cols - 1);
+              const mainI = Math.min(overLayer.cols - 1, Math.round(u * (overLayer.cols - 1)));
+              const m3 = (refJ * overLayer.cols + mainI) * 3;
+              const minClearY = overLayer.positions[m3 + 1] + 0.045 + v * 0.042;
+              const maxClearY = overLayer.positions[m3 + 1] + 0.16 + v * 0.20;
+              if (py < minClearY) {
+                py = minClearY;
+              } else if (py > maxClearY) {
+                py += (maxClearY - py) * 0.45;
+              }
+            }
+
+            // Cintas inferiores: fluyen por debajo o a los flancos del manto principal, nunca disparadas al cielo
+            if (underLayer) {
+              const sideU = lateralSplay < 0 ? 0.14 : 0.86;
+              const mainI = Math.min(underLayer.cols - 1, Math.round(sideU * (underLayer.cols - 1)));
+              const m3 = (refJ * underLayer.cols + mainI) * 3;
+              const maxRibbonY = underLayer.positions[m3 + 1] + 0.06 + v * 0.14;
+              if (py > maxRibbonY) {
+                py += (maxRibbonY - py) * 0.35;
+              }
+            }
+
             positions[p3] = px;
             positions[p3 + 1] = py;
             positions[p3 + 2] = pz;
@@ -460,12 +805,123 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
       }
     }
 
-    posAttr.needsUpdate = true;
-    clothGeo.computeVertexNormals();
+    layer.posAttr.needsUpdate = true;
+    layer.geo.computeVertexNormals();
+  }
+
+  function update(dt, elapsed, dragonflyRoot, riderRoot, flightState, wingState) {
+    if (!attached) resetToAnchors(dragonflyRoot);
+    const safeDt = Math.min(dt, 0.033);
+
+    dragonflyRoot.updateMatrixWorld(true);
+    mantleGroup.updateMatrixWorld(true);
+    tmpInvRoot.copy(dragonflyRoot.matrixWorld).invert();
+
+    const relSpeed = Math.max(10, flightState.speed);
+    const speedNorm = THREE.MathUtils.clamp((relSpeed - 10) / 26, 0, 1.4);
+    const sprintEnergy = flightState.sprintEnergy || 0;
+    const windMul = PARAMS.capeWind;
+    const downwash = wingState ? wingState.downwashPulse : 0;
+    const turnInertX = THREE.MathUtils.clamp(-(flightState.turnRate || 0) * 8.4, -13.0, 13.0);
+    const rollRate = flightState.rollRate || 0;
+    const pitchInertY = THREE.MathUtils.clamp(-(flightState.pitchRate || 0) * 4.2, -6.0, 6.0);
+    const speedAccel = THREE.MathUtils.clamp((relSpeed - prevSpeed) / Math.max(0.008, safeDt), -18, 28);
+    prevSpeed = relSpeed;
+
+    // Envolvente orgánica de ráfagas de viento de alta altitud (respira y acelera con sprint)
+    const gustEnv =
+      0.78 +
+      0.22 * Math.sin(elapsed * 1.45) * Math.cos(elapsed * 0.83) +
+      0.12 * Math.sin(elapsed * 3.1) +
+      sprintEnergy * 0.42;
+
+    const shared = {
+      safeDt,
+      elapsed,
+      relSpeed,
+      speedNorm,
+      sprintEnergy,
+      windMul,
+      gustEnv,
+      downwash,
+      turnInertX,
+      rollRate,
+      pitchInertY,
+      speedAccel
+    };
+
+    // 1. Manto imperial principal (4 subpasos × 5 iteraciones)
+    stepLayer(mainLayer, {
+      ...shared,
+      subSteps: 4,
+      iterations: 5,
+      damping: 0.974,
+      phaseShift: 0.0,
+      waveScale: 1.0,
+      flutterAmp: 4.8,
+      liftBias: 0.0,
+      lateralSplay: 0.0,
+      zTensionScale: 1.0,
+      minFloorYOffset: 0.0,
+      overLayer: null,
+      underLayer: null
+    });
+
+    // 2. Esclavina superior festoneada (cascada real sobre el manto con ondas desfasadas limpias)
+    stepLayer(shoulderLayer, {
+      ...shared,
+      subSteps: 3,
+      iterations: 4,
+      damping: 0.966,
+      phaseShift: 1.35,
+      waveScale: 0.72,
+      flutterAmp: 4.2,
+      liftBias: 0.14,
+      lateralSplay: 0.0,
+      zTensionScale: 1.24,
+      minFloorYOffset: 0.08,
+      overLayer: mainLayer,
+      underLayer: null
+    });
+
+    // 3. Cintas de seda izquierda y derecha (danzan ágilmente a los lados y bajo el manto)
+    stepLayer(ribbonLeft, {
+      ...shared,
+      subSteps: 3,
+      iterations: 4,
+      damping: 0.970,
+      phaseShift: 2.35,
+      waveScale: 0.85,
+      flutterAmp: 5.2,
+      liftBias: -0.35,
+      lateralSplay: -2.6 - sprintEnergy * 1.1,
+      zTensionScale: 1.12,
+      minFloorYOffset: -0.14,
+      overLayer: null,
+      underLayer: mainLayer
+    });
+
+    stepLayer(ribbonRight, {
+      ...shared,
+      subSteps: 3,
+      iterations: 4,
+      damping: 0.970,
+      phaseShift: 3.70,
+      waveScale: 0.85,
+      flutterAmp: 5.2,
+      liftBias: -0.35,
+      lateralSplay: 2.6 + sprintEnergy * 1.1,
+      zTensionScale: 1.12,
+      minFloorYOffset: -0.14,
+      overLayer: null,
+      underLayer: mainLayer
+    });
   }
 
   return {
-    mesh,
+    mesh: mainLayer.mesh,
+    shoulderMesh: shoulderLayer.mesh,
+    ribbons: [ribbonLeft.mesh, ribbonRight.mesh],
     mantleGroup,
     resetToAnchors,
     update

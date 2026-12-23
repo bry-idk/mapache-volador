@@ -13,6 +13,7 @@ import {
   normalize,
   pow,
   sin,
+  abs,
   min,
   max,
   texture,
@@ -465,14 +466,16 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
   };
 
   const craniumScaleFn = (x, y, z) => {
-    // Recorte limpio de cuencas oculares para que los ojos empotrados brillen sin enterrarse
-    const dEye = Math.hypot(Math.abs(x) - 0.115, y - 0.052, z + 0.215);
-    const eyeClear = sStep(0.048, 0.115, dEye);
+    // Recorte limpio de cuencas oculares y ligera compresión del pelaje bajo las copas y correa de los lentes de aviador
+    const dEye = Math.hypot(Math.abs(x) - 0.118, y - 0.055, z + 0.220);
+    const eyeClear = sStep(0.068, 0.128, dEye);
+    const strapBand = sStep(0.042, 0.012, Math.abs(y - 0.062)) * sStep(-0.18, 0.02, z);
+    const strapPress = 1.0 - strapBand * 0.58;
     const cheekFluff = sStep(0.14, 0.30, Math.abs(x)) * sStep(0.08, -0.11, y);
-    return (0.68 + cheekFluff * 0.92) * (0.05 + 0.95 * eyeClear);
+    return (0.68 + cheekFluff * 0.92) * (0.06 + 0.94 * eyeClear) * strapPress;
   };
 
-  const craniumPart = buildFurredPart(craniumGeo, furHeadMat, coreMat, craniumColorFn, craniumScaleFn, 18);
+  const craniumPart = buildFurredPart(craniumGeo, furHeadMat, coreMat, craniumColorFn, craniumScaleFn, 22);
   headGroup.add(craniumPart);
 
   // Mechones físicos de las mejillas (gris-plata y punta carbón)
@@ -589,6 +592,184 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
     headGroup.add(lid);
     eyelids.push(lid);
   }
+
+  // --- LENTES DE AVIADOR DE LATÓN, CUERO Y CRISTAL TRANSLÚCIDO CON REFLEJO SOLAR ---
+  const gogglesGroup = new THREE.Group();
+  gogglesGroup.name = 'aviatorGoggles';
+  headGroup.add(gogglesGroup);
+
+  const goggleBrassMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0xc9933b,
+    metalness: 0.94,
+    roughness: 0.20,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.16
+  });
+  const goggleDarkBrassMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0x6f4d1e,
+    metalness: 0.88,
+    roughness: 0.34
+  });
+  const goggleLeatherMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0x2e170c,
+    roughness: 0.56,
+    metalness: 0.04,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.48
+  });
+
+  // Cristal curvo de aviador: centro muy transparente para ver los ojos expresivos + reflejo Fresnel cielo/sol
+  const goggleGlassMat = new THREE.MeshPhysicalNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    roughness: 0.04,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    iridescence: 0.65,
+    iridescenceIOR: 1.46,
+    iridescenceThicknessMinimum: 180,
+    iridescenceThicknessMaximum: 440,
+    side: THREE.FrontSide
+  });
+  goggleGlassMat.colorNode = Fn(() => {
+    const N = normalize(normalWorld);
+    const V = normalize(positionViewDirection);
+    const ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+    const fresnel = pow(float(1.0).sub(ndv), 2.3);
+    const tint = mix(vec3(0.42, 0.76, 0.84), vec3(1.0, 0.78, 0.42), fresnel);
+    return tint;
+  })();
+  goggleGlassMat.emissiveNode = Fn(() => {
+    const p = normalize(positionLocal);
+    const N = normalize(normalWorld);
+    const V = normalize(positionViewDirection);
+    const fresnel = pow(float(1.0).sub(clamp(abs(dot(N, V)), 0.0, 1.0)), 2.8);
+    // Reflejo diagonal clásico de cristal de aviador + brillo del sol
+    const diagBand = smoothstep(0.06, 0.24, abs(p.x.mul(0.85).sub(p.y.mul(0.75)).add(0.18)));
+    const streak = float(1.0).sub(diagBand);
+    const sunSpec = pow(clamp(dot(N, normalize(sunDirUniform.add(V))), 0.0, 1.0), 28.0);
+    return vec3(1.0, 0.90, 0.68).mul(streak.mul(0.28).add(fresnel.mul(0.36)).add(sunSpec.mul(0.95)));
+  })();
+  goggleGlassMat.opacityNode = Fn(() => {
+    const N = normalize(normalWorld);
+    const V = normalize(positionViewDirection);
+    const fresnel = pow(float(1.0).sub(clamp(abs(dot(N, V)), 0.0, 1.0)), 2.0);
+    return clamp(mix(float(0.16), float(0.68), fresnel), 0.14, 0.78);
+  })();
+
+  const lensDomeGeo = new THREE.SphereGeometry(0.125, 22, 14, 0, Math.PI * 2, 0, 0.594);
+  lensDomeGeo.rotateX(-Math.PI / 2);
+
+  for (const side of [-1, 1]) {
+    const pod = new THREE.Group();
+    pod.position.set(side * 0.136, 0.056, -0.248);
+    pod.rotation.y = side * -0.35;
+    pod.rotation.x = 0.05;
+    gogglesGroup.add(pod);
+
+    // Copa acolchada de cuero marrón que abraza el antifaz alrededor de la cuenca ocular
+    const leatherCup = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.018, 10, 24), goggleLeatherMat);
+    leatherCup.position.set(0, 0, 0.022);
+    leatherCup.castShadow = true;
+    pod.add(leatherCup);
+
+    // Barril de latón mecanizado + bisel frontal redondeado
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.077, 0.080, 0.038, 24, 1, true), goggleBrassMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0, 0.002);
+    barrel.castShadow = true;
+    pod.add(barrel);
+
+    const frontRim = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.0095, 10, 24), goggleBrassMat);
+    frontRim.position.set(0, 0, -0.016);
+    frontRim.castShadow = true;
+    pod.add(frontRim);
+
+    const innerRim = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.0045, 8, 22), goggleDarkBrassMat);
+    innerRim.position.set(0, 0, -0.015);
+    pod.add(innerRim);
+
+    // 4 micro-remaches de latón en el bisel frontal
+    for (let r = 0; r < 4; r++) {
+      const ang = (r / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 6, 6), goggleDarkBrassMat);
+      rivet.position.set(Math.cos(ang) * 0.077, Math.sin(ang) * 0.077, -0.021);
+      pod.add(rivet);
+    }
+
+    // Rejilla lateral de ventilación y bisagra para la correa
+    const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.024, 10), goggleDarkBrassMat);
+    vent.rotation.z = Math.PI / 2;
+    vent.position.set(side * 0.082, 0.002, 0.006);
+    pod.add(vent);
+
+    // Cristal abombado translúcido encajado herméticamente en el bisel de latón
+    const lens = new THREE.Mesh(lensDomeGeo, goggleGlassMat);
+    lens.position.set(0, 0, 0.090);
+    pod.add(lens);
+  }
+
+  // Puente nasal arqueado de cuero y bisagra central de latón entre ambos lentes
+  const bridgeCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.064, 0.064, -0.268),
+    new THREE.Vector3(0, 0.075, -0.282),
+    new THREE.Vector3(0.064, 0.064, -0.268)
+  ]);
+  const bridgeMesh = new THREE.Mesh(new THREE.TubeGeometry(bridgeCurve, 10, 0.011, 8, false), goggleLeatherMat);
+  bridgeMesh.castShadow = true;
+  gogglesGroup.add(bridgeMesh);
+
+  const bridgeClasp = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.020, 0.018), goggleBrassMat);
+  bridgeClasp.position.set(0, 0.074, -0.282);
+  gogglesGroup.add(bridgeClasp);
+
+  // Correa envolvente de cuero ceñida alrededor de la cabeza bajo las orejas + hebillas laterales y cierre trasero
+  const strapCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.205, 0.058, -0.198),
+    new THREE.Vector3(-0.322, 0.060, -0.095),
+    new THREE.Vector3(-0.342, 0.063, 0.030),
+    new THREE.Vector3(-0.268, 0.066, 0.175),
+    new THREE.Vector3(-0.135, 0.065, 0.258),
+    new THREE.Vector3(0.0, 0.064, 0.278),
+    new THREE.Vector3(0.135, 0.065, 0.258),
+    new THREE.Vector3(0.268, 0.066, 0.175),
+    new THREE.Vector3(0.342, 0.063, 0.030),
+    new THREE.Vector3(0.322, 0.060, -0.095),
+    new THREE.Vector3(0.205, 0.058, -0.198)
+  ]);
+  const strapGeo = new THREE.TubeGeometry(strapCurve, 44, 0.018, 8, false);
+  // Aplanar ligeramente en vertical para perfil de correa de cuero genuina
+  const stPos = strapGeo.attributes.position;
+  for (let i = 0; i < stPos.count; i++) {
+    const sy = stPos.getY(i);
+    stPos.setY(i, 0.062 + (sy - 0.062) * 1.45);
+  }
+  strapGeo.computeVertexNormals();
+  const strapMesh = new THREE.Mesh(strapGeo, goggleLeatherMat);
+  strapMesh.castShadow = true;
+  gogglesGroup.add(strapMesh);
+
+  // Hebillas laterales de latón en las sienes y tensor trasero visible desde la cámara de seguimiento
+  for (const side of [-1, 1]) {
+    const sideBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.056, 0.044), goggleBrassMat);
+    sideBuckle.position.set(side * 0.340, 0.062, -0.015);
+    sideBuckle.rotation.y = side * 0.18;
+    sideBuckle.castShadow = true;
+    gogglesGroup.add(sideBuckle);
+
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.052, 6), goggleDarkBrassMat);
+    pin.position.set(side * 0.348, 0.062, -0.015);
+    gogglesGroup.add(pin);
+  }
+
+  const rearClasp = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.052, 0.022), goggleBrassMat);
+  rearClasp.position.set(0, 0.064, 0.284);
+  rearClasp.castShadow = true;
+  gogglesGroup.add(rearClasp);
+  const rearBar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.056, 0.028), goggleDarkBrassMat);
+  rearBar.position.set(0, 0.064, 0.286);
+  gogglesGroup.add(rearBar);
 
   // --- OREJAS REDONDEADAS DE MAPACHE CON FÍSICA RESORTE-AMORTIGUADOR (2.º ORDEN) ---
   const earStates = [];
@@ -773,7 +954,7 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
         return mixRGB(rcSilver, rcWarmTaupe, 0.24);
       },
       () => (i >= 2 && i <= 4 ? 1.24 : 0.98),
-      18
+      22
     );
     pivot.add(segPart);
 

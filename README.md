@@ -26,19 +26,20 @@ npm run dev
 - **`Q` / `E`** o **doble pulsación `A` / `D`**: **Giro acrobático 360° (barrel roll)** con estelas e inercia en la capa.
 - **`C`**: planear con las alas extendidas.
 - **Clic derecho + arrastrar** (o modo *Órbita*): inspeccionar al mapache y la libélula en 360°.
-- **Botón inferior (Parámetros)**: cambia preajustes atmosféricos (*Hora Dorada*, *Mediodía*, *Atardecer*, *Crepúsculo*), elevación solar, exposición, bloom, densidad/cobertura/calidad de nubes, longitud del pelaje, viento en la capa, velocidad, sensibilidad, efectos de cámara, islas flotantes, modo de cámara y audio ambiental procedural.
+- **Botón inferior (Parámetros)**: cambia preajustes atmosféricos (*Hora Dorada*, *Mediodía*, *Atardecer*, *Crepúsculo*), elevación solar, exposición, bloom, **rayos volumétricos**, densidad/cobertura/calidad de nubes, longitud del pelaje, viento en la capa, velocidad, efectos de cámara, islas flotantes, **dragón celestial**, modo de cámara y audio ambiental procedural.
 
 ## Estructura del código
 
-- `src/main.js` — `WebGPURenderer`, `RenderPipeline` (Bloom + aberración cromática de sprint + viñeta dinámica), detección de hardware y bucle principal.
-- `src/raccoon.js` — Mapache antropomórfico con antifaz carbón, ojos avellana empotrados, orejas redondeadas con física de resorte-amortiguador, pelaje peinado TSL de 18 capas, riendas dinámicas y cola anillada de 7 segmentos.
-- `src/cape.js` — Capa larga (4.25 m) de terciopelo morado oscuro con física aerodinámica Verlet basada en la normal y respuesta helicoidal en toneles 360°.
+- `src/main.js` — `WebGPURenderer`, `RenderPipeline` (Bloom + rayos solares volumétricos ocluidos por profundidad 3D + aberración cromática de sprint + viñeta dinámica), detección de hardware y bucle principal.
+- `src/raccoon.js` — Mapache antropomórfico con **lentes de aviador** (latón envejecido, remaches, correa de cuero y cristal traslúcido curvo), antifaz carbón, ojos avellana empotrados, orejas con física de resorte-amortiguador, pelaje peinado TSL de 22 capas, riendas dinámicas y cola anillada de 7 segmentos.
+- `src/cape.js` — **Capa imperial multicapa (4 paños Verlet independientes)**: manto principal de terciopelo jacquard morado oscuro (4.45 m) con emblema estelar y triple ribete metálico dorado, esclavina festoneada de 5 puntas, dos cintas de seda independientes, cuello alto, hombreras con gemas amatista, cadenas y física turbulenta multi-octava (ráfagas, ondas S, rizos oblicuos y aleteo Kármán).
+- `src/skyDragon.js` — **Dragón celestial gigante** (~60 m de largo, ~70 m de envergadura) con escamas iridiscentes zafiro-esmeralda, alas venadas cosidas entre falanges con translucidez solar (SSS), cuerpo/cuello/cola continuos y estela de chispas etéreas surcando los cielos en amplios ochos.
 - `src/dragonfly.js` — Libélula joya iridiscente, ojos compuestos con pseudopupila óptica, montura con petate, 6 patas conectadas, abdomen de 10 segmentos y 4 alas de punta redondeada con venación Voronoi.
-- `src/floatingIslands.js` — Islas flotantes ocasionales con acantilados estratificados, árboles mecidos por viento, arcos/cristales, rocas satélite y cascadas animadas en TSL.
-- `src/skyAndClouds.js` — Cielo Rayleigh/Mie, rayos crepusculares y nubes volumétricas con multi-dispersión Beer-Powder de 2 octavas.
+- `src/floatingIslands.js` — Islas flotantes ocasionales con borde césped-roca sellado, acantilados estratificados, árboles mecidos por viento, arcos/cristales, rocas satélite y cascadas animadas en TSL.
+- `src/skyAndClouds.js` — Cielo Rayleigh/Mie, **rayos crepusculares 3D volumétricos** con proyección solar coherente, doble capa de cirros altos y nubes volumétricas con multi-dispersión Beer-Powder de 2 octavas.
 - `src/noise3d.js` — Textura 3D *Perlin-Worley* (`64³`) y textura anisotrópica de mechones peinados (`512²`).
 - `src/environment.js` — Iluminación HDR (`PMREMGenerator`), sombras `PCFShadowMap`, luz de contorno, rebote esmeralda y térmicas.
 - `src/particles.js` — Motas doradas, estelas de vórtice, trazos radiales de sprint, niebla de nube y chispas iridiscentes.
 - `src/flightController.js` — Física de vuelo, toneles 360°, sprint reactivo y cámara dinámica con FOV punch y dutch-angle.
-- `src/audio.js` — Audio ambiental procedural (viento, rugido de sprint, whoosh de giro, alas y campanas).
-- `src/ui.js` — Botón minimalista inferior y panel desplegable de parámetros.
+- `src/audio.js` — Audio ambiental procedural (viento, rugido de sprint, whoosh de giro, alas, campanas de isla y resonancia armónica del dragón).
+- `src/ui.js` — Botón minimalista inferior y panel desplegable compacto de parámetros.
