@@ -1,0 +1,356 @@
+import * as THREE from 'three/webgpu';
+import {
+  pass,
+  Fn,
+  uniform,
+  float,
+  vec3,
+  vec4,
+  mix,
+  smoothstep,
+  clamp,
+  length,
+  dot,
+  sin,
+  fract,
+  screenUV,
+  time
+} from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
+import { PARAMS, PRESETS } from './config.js';
+import { createCloudNoise3DTexture, createFurStrandTexture } from './noise3d.js';
+import { SkyAndCloudsSystem } from './skyAndClouds.js';
+import { EnvironmentSystem } from './environment.js';
+import { FloatingIslandsSystem } from './floatingIslands.js';
+import { createDragonfly } from './dragonfly.js';
+import { createRaccoonRider } from './raccoon.js';
+import { createPurpleCape } from './cape.js';
+import { AtmosphericParticles } from './particles.js';
+import { FlightController } from './flightController.js';
+import { SkyAudio } from './audio.js';
+import { initMinimalUI } from './ui.js';
+
+async function bootstrap() {
+  const container = document.getElementById('canvas-container');
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+
+  const renderer = new THREE.WebGPURenderer({
+    antialias: true,
+    powerPreference: 'high-performance'
+  });
+  renderer.setSize(width, height);
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = PARAMS.exposure;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  container.appendChild(renderer.domElement);
+
+  await renderer.init();
+
+  // Detectar backend real (WebGPU nativo vs WebGL2 hardware vs software/SwiftShader)
+  const backend = renderer.backend;
+  let isSoftwareGL = false;
+  if (!backend?.isWebGPUBackend && backend?.gl) {
+    try {
+      const gl = backend.gl;
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      isSoftwareGL = /SwiftShader|llvmpipe|Software|Mesa/i.test(String(rName || ''));
+    } catch {
+      isSoftwareGL = false;
+    }
+  }
+
+  if (backend?.isWebGPUBackend) {
+    PARAMS.cloudQuality = 'high';
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  } else if (isSoftwareGL) {
+    PARAMS.cloudQuality = 'low';
+    renderer.setPixelRatio(1);
+  } else {
+    PARAMS.cloudQuality = 'medium';
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  }
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(49, width / height, 0.25, 3200);
+  camera.position.set(0.95, 16.6, 6.4);
+
+  // Texturas procedurales: 64³ nubes Perlin-Worley + 512² pelaje peinado anisotrópico
+  const cloudNoise3D = createCloudNoise3DTexture(64);
+  const furStrandTex = createFurStrandTexture(512);
+
+  // Cielo volumétrico con rayos crepusculares y multi-dispersión
+  const skyAndClouds = new SkyAndCloudsSystem(scene, cloudNoise3D);
+
+  // Iluminación HDR / IBL PMREM / Sombras direccionales / Rebote esmeralda / Térmicas
+  const environment = new EnvironmentSystem(renderer, scene);
+  if (isSoftwareGL) {
+    environment.sunLight.shadow.mapSize.set(1024, 1024);
+  }
+
+  // Islas flotantes ocasionales con cascadas, árboles, arcos y cristales
+  const floatingIslands = new FloatingIslandsSystem(scene);
+
+  // Protagonistas: Libélula joya + Mapache con pelaje 18-shells y orejas con física + Capa 4.25m
+  const dragonfly = createDragonfly(skyAndClouds.uSunDir);
+  scene.add(dragonfly.root);
+
+  const raccoon = createRaccoonRider(furStrandTex, skyAndClouds.uSunDir, dragonfly.reinAnchors);
+  dragonfly.root.add(raccoon.root);
+
+  const cape = createPurpleCape(scene, raccoon.spinePivot, skyAndClouds.uSunDir);
+
+  // Partículas atmosféricas, estelas y chispas iridiscentes
+  const particles = new AtmosphericParticles(scene, dragonfly.wingTips);
+
+  // Controlador de vuelo con toneles 360°, sprint estilizado y cámara dinámica
+  const flight = new FlightController(renderer.domElement, camera);
+  dragonfly.root.position.copy(flight.position);
+  dragonfly.root.quaternion.copy(flight.quaternion);
+  cape.resetToAnchors(dragonfly.root);
+
+  const audio = new SkyAudio();
+
+  // --- Pipeline TSL (Bloom + Aberración Cromática de Sprint + Grado Cinematográfico) ---
+  const renderPipeline = new THREE.RenderPipeline(renderer);
+  const scenePass = pass(scene, camera);
+  const scenePassColor = scenePass.getTextureNode('output');
+
+  const uChromaStrength = uniform(0.0);
+  const uChromaCenter = uniform(new THREE.Vector2(0.5, 0.5));
+  const chromaticPass = chromaticAberration(scenePassColor, uChromaStrength, uChromaCenter, 1.02);
+  const bloomPass = bloom(scenePassColor, PARAMS.bloomStrength, 0.44, 0.88);
+  const uImmersionMist = uniform(0.0);
+  const uMistTint = uniform(new THREE.Color(PRESETS[PARAMS.preset].cloudLit));
+  const uSprintFx = uniform(0.0);
+
+  renderPipeline.outputNode = Fn(() => {
+    const base = chromaticPass.add(bloomPass).toVar();
+
+    // Suave velo de inmersión al atravesar una nube volumétrica
+    const mistAmount = clamp(uImmersionMist.mul(0.36), 0.0, 0.36);
+    base.rgb.assign(mix(base.rgb, uMistTint.mul(1.08), mistAmount));
+
+    // Contraste cinematográfico cálido/frío
+    const lum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
+    const shadowTint = vec3(0.94, 0.96, 1.05);
+    const highTint = vec3(1.05, 1.01, 0.96);
+    base.rgb.assign(base.rgb.mul(mix(shadowTint, highTint, smoothstep(0.18, 0.78, lum))));
+
+    // Viñeta óptica + enfoque cinematográfico dinámico en sprint
+    const centered = screenUV.sub(0.5);
+    const dist = length(centered.mul(vec3(1.14, 1.0, 1.0).xy));
+    const vig = smoothstep(0.94 - 0.0, 0.32, dist);
+    const vigDark = mix(float(0.84), float(0.64), clamp(uSprintFx, 0.0, 1.0));
+    base.rgb.assign(mix(base.rgb.mul(0.68), base.rgb, mix(vigDark, float(1.0), vig)));
+
+    // Grano fílmico casi imperceptible anti-banding
+    const grain = fract(sin(dot(screenUV.add(time.mul(0.17)), vec3(12.9898, 78.233, 37.719).xy)).mul(43758.5453)).sub(0.5);
+    base.rgb.addAssign(grain.mul(0.011));
+
+    return vec4(base.rgb, 1.0);
+  })();
+
+  const applyPreset = (key) => {
+    const p = PRESETS[key] || PRESETS.golden;
+    PARAMS.preset = key;
+    PARAMS.sunElevation = p.sunElevation;
+    PARAMS.sunAzimuth = p.sunAzimuth;
+    PARAMS.exposure = p.exposure;
+    PARAMS.bloomStrength = p.bloomStrength;
+
+    renderer.toneMappingExposure = PARAMS.exposure;
+    bloomPass.strength.value = PARAMS.bloomStrength;
+    uMistTint.value.setHex(p.cloudLit);
+
+    skyAndClouds.applyPreset(key);
+    environment.applyPreset(key);
+    floatingIslands.applyPreset(key);
+    particles.applyPreset(key);
+  };
+
+  const ui = initMinimalUI({
+    onPresetChange(key) {
+      applyPreset(key);
+    },
+    onParamChange(key, value) {
+      if (key === 'exposure') {
+        renderer.toneMappingExposure = value;
+      } else if (key === 'bloomStrength') {
+        bloomPass.strength.value = value;
+      } else if (key === 'sunElevation' || key === 'sunAzimuth') {
+        skyAndClouds.updateSunDirection();
+        environment.updateSun();
+      } else {
+        skyAndClouds.syncParams();
+      }
+    },
+    onCameraChange() {},
+    onIslandsToggle() {},
+    onAudioToggle(enabled) {
+      audio.setEnabled(enabled);
+    }
+  });
+  ui.syncQuality(PARAMS.cloudQuality);
+
+  // Parámetros opcionales de URL para inspección reproducible multiángulo
+  const qs = new URLSearchParams(window.location.search);
+  const qPreset = qs.get('preset');
+  if (qPreset && PRESETS[qPreset]) {
+    applyPreset(qPreset);
+    ui.syncPreset(qPreset);
+  }
+  const qCam = qs.get('cam');
+  let islandFocusActive = false;
+  if (qCam === 'orbit' || qCam === 'side' || qCam === 'chase') {
+    PARAMS.cameraMode = qCam;
+    ui.syncCamera(qCam);
+    if (qCam === 'orbit') {
+      const yaw = parseFloat(qs.get('yaw') ?? '2.45');
+      const pitch = parseFloat(qs.get('pitch') ?? '0.16');
+      const dist = parseFloat(qs.get('dist') ?? '2.95');
+      flight.setOrbitPose(yaw, pitch, dist);
+      const cosP = Math.cos(pitch);
+      camera.position.set(
+        flight.position.x + Math.sin(yaw) * cosP * dist,
+        flight.position.y + 0.90 + Math.sin(pitch) * dist,
+        flight.position.z + Math.cos(yaw) * cosP * dist
+      );
+      flight.camPos.copy(camera.position);
+      flight.camLook.copy(flight.position).add(new THREE.Vector3(0, 0.90, 0));
+      camera.lookAt(flight.camLook);
+    } else if (qCam === 'side') {
+      const sideYaw = Math.PI * 0.44;
+      flight.camPos.set(flight.position.x + Math.sin(sideYaw) * 6.2, flight.position.y + 1.15, flight.position.z + Math.cos(sideYaw) * 6.2);
+      flight.camLook.copy(flight.position).add(new THREE.Vector3(0, 0.52, 0.95));
+      camera.position.copy(flight.camPos);
+      camera.lookAt(flight.camLook);
+    }
+  } else if (qCam === 'island') {
+    islandFocusActive = true;
+    // Posicionar al jugador cerca de la isla hero #0 mirando hacia ella
+    flight.position.set(-28, 22, -112);
+    flight.yaw = 0.65;
+    flight.smoothedYaw = 0.65;
+  }
+  if (qs.get('boost') === '1') {
+    flight.keys.add('ShiftLeft');
+    flight.sprintEnergy = 0.85;
+  }
+  const qTurn = qs.get('turn');
+  if (qTurn === 'left') flight.keys.add('KeyA');
+  if (qTurn === 'right') flight.keys.add('KeyD');
+  const qRoll = qs.get('roll');
+  if (qRoll === 'left') flight.triggerRoll(1);
+  if (qRoll === 'right') flight.triggerRoll(-1);
+  if (qs.get('drawer') === '1') ui.setOpen(true);
+
+  window.addEventListener('resize', () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+
+  const timer = new THREE.Timer();
+  const cloudSampleOut = { immersion: 0, shadow: 0 };
+  let elapsed = 0;
+  let lastInThermal = false;
+
+  renderer.setAnimationLoop(() => {
+    timer.update();
+    const rawDt = timer.getDelta();
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.045);
+    elapsed += dt;
+
+    const flightState = flight.update(dt, elapsed, lastInThermal, floatingIslands);
+    dragonfly.root.position.copy(flightState.position);
+    dragonfly.root.quaternion.copy(flightState.quaternion);
+
+    if (islandFocusActive && floatingIslands.islands[0]) {
+      const target = floatingIslands.islands[0].root.position;
+      camera.position.set(target.x + 60, target.y + 8, target.z + 68);
+      camera.lookAt(target.x, target.y - 24, target.z);
+    }
+
+    skyAndClouds.update(elapsed, flightState.position, flightState.forward, camera);
+    skyAndClouds.sampleCloudImmersion(flightState.position, cloudSampleOut);
+    floatingIslands.update(elapsed, flightState.position, flightState.forward);
+    uImmersionMist.value = THREE.MathUtils.lerp(uImmersionMist.value, cloudSampleOut.immersion, Math.min(1, dt * 4));
+
+    // Efectos de pantalla reactivos a sprint y tonel 360° (aberración sutil de lente)
+    const fxAmt = PARAMS.cameraEffects ?? 1.0;
+    const targetSprintFx = THREE.MathUtils.clamp((flightState.sprintEnergy || 0) * fxAmt, 0.0, 1.35);
+    uSprintFx.value = THREE.MathUtils.lerp(uSprintFx.value, targetSprintFx, Math.min(1, dt * 8));
+    const chromaRaw = ((flightState.sprintEnergy || 0) * 0.14 + (flightState.sprintPunch || 0) * 0.18 + (flightState.isRolling ? 0.10 : 0.0)) * fxAmt;
+    const chromaTarget = Math.min(0.32, chromaRaw);
+    uChromaStrength.value = THREE.MathUtils.lerp(uChromaStrength.value, chromaTarget, Math.min(1, dt * 9));
+
+    lastInThermal = environment.update(dt, elapsed, flightState.position, flightState.forward, cloudSampleOut.shadow);
+    const wingState = dragonfly.update(dt, elapsed, flightState);
+    raccoon.update(dt, elapsed, flightState, dragonfly.root, wingState);
+    cape.update(dt, elapsed, dragonfly.root, raccoon.root, flightState, wingState);
+
+    particles.update(dt, elapsed, flightState.position, flightState.quaternion, flightState, cloudSampleOut.immersion, camera);
+
+    const nearIsland = floatingIslands.getNearestIslandDist(flightState.position) < 28;
+    audio.update(flightState, wingState.flapEnergy, elapsed, lastInThermal, nearIsland);
+
+    renderPipeline.render();
+  });
+
+  window.__skyGame = {
+    PARAMS,
+    renderer,
+    scene,
+    camera,
+    flight,
+    dragonfly,
+    raccoon,
+    cape,
+    floatingIslands,
+    setPreset(key) {
+      applyPreset(key);
+      ui.syncPreset(key);
+    },
+    setCameraMode(mode, yaw = 2.45, pitch = 0.16, distance = 2.95) {
+      PARAMS.cameraMode = mode;
+      ui.syncCamera(mode);
+      if (mode === 'orbit') flight.setOrbitPose(yaw, pitch, distance);
+    },
+    setDrawerOpen(open) {
+      ui.setOpen(open);
+    },
+    getBackendInfo() {
+      const b = renderer.backend;
+      return {
+        isWebGPU: !!b?.isWebGPUBackend,
+        isWebGL: !!b?.isWebGLBackend,
+        backendName: b?.constructor?.name || 'unknown',
+        pos: flight.position.toArray(),
+        speed: flight.speed
+      };
+    },
+    boost(active) {
+      if (active) flight.keys.add('ShiftLeft');
+      else flight.keys.delete('ShiftLeft');
+    },
+    roll(dir = 'right') {
+      flight.triggerRoll(dir === 'left' ? 1 : -1);
+    },
+    turn(dir) {
+      flight.keys.delete('KeyA');
+      flight.keys.delete('KeyD');
+      if (dir === 'left') flight.keys.add('KeyA');
+      if (dir === 'right') flight.keys.add('KeyD');
+    }
+  };
+}
+
+bootstrap().catch((err) => {
+  console.error('Error al inicializar Mapache y Libélula:', err);
+});

@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Descargar — Mapache y Libélula</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231e0d33'/%3E%3Ccircle cx='9' cy='10' r='4' fill='%23d8d3c9'/%3E%3Ccircle cx='23' cy='10' r='4' fill='%23d8d3c9'/%3E%3Ccircle cx='9' cy='10' r='2.5' fill='%231b1b20'/%3E%3Ccircle cx='23' cy='10' r='2.5' fill='%231b1b20'/%3E%3Cellipse cx='16' cy='18' rx='10' ry='8' fill='%238d8982'/%3E%3Cellipse cx='11.5' cy='17' rx='4.2' ry='2.8' fill='%2319191f'/%3E%3Cellipse cx='20.5' cy='17' rx='4.2' ry='2.8' fill='%2319191f'/%3E%3Ccircle cx='11.5' cy='17' r='1.3' fill='%23e8b85c'/%3E%3Ccircle cx='20.5' cy='17' r='1.3' fill='%23e8b85c'/%3E%3Ccircle cx='16' cy='21.5' r='1.6' fill='%23100e12'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        --bg-1: #0b2658;
+        --bg-2: #243b6b;
+        --bg-3: #c98f68;
+        --panel: rgba(16, 18, 26, 0.72);
+        --border: rgba(255, 248, 236, 0.16);
+        --border-strong: rgba(255, 244, 224, 0.34);
+        --text: rgba(255, 250, 242, 0.94);
+        --muted: rgba(235, 228, 216, 0.72);
+        --accent: #e8a45c;
+        --accent-soft: rgba(232, 164, 92, 0.22);
+      }
+
+      *, *::before, *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px;
+        background: radial-gradient(120% 90% at 80% 95%, var(--bg-3) 0%, var(--bg-2) 48%, var(--bg-1) 100%);
+        color: var(--text);
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .card {
+        width: min(560px, 100%);
+        border-radius: 24px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        backdrop-filter: blur(26px) saturate(145%);
+        -webkit-backdrop-filter: blur(26px) saturate(145%);
+        box-shadow: 0 28px 70px rgba(6, 8, 16, 0.5), inset 0 1px 0 rgba(255, 250, 240, 0.14);
+        padding: 32px 28px 28px;
+      }
+
+      .header {
+        margin-bottom: 22px;
+      }
+
+      h1 {
+        font-family: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+        font-size: 28px;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        margin-bottom: 8px;
+      }
+
+      .subtitle {
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+
+      .downloads {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-bottom: 22px;
+      }
+
+      .dl-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 15px 16px;
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: rgba(255, 250, 240, 0.04);
+      }
+
+      .dl-info h2 {
+        font-size: 15px;
+        font-weight: 600;
+        margin-bottom: 3px;
+      }
+
+      .dl-info p {
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: var(--muted);
+      }
+
+      .dl-btn {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 16px;
+        border-radius: 999px;
+        border: 1px solid rgba(232, 164, 92, 0.55);
+        background: var(--accent-soft);
+        color: #fff6e9;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 180ms ease, transform 180ms ease, border-color 180ms ease;
+      }
+
+      .dl-btn:hover {
+        background: rgba(232, 164, 92, 0.36);
+        border-color: rgba(232, 164, 92, 0.85);
+        transform: translateY(-1px);
+      }
+
+      .dl-btn.secondary {
+        border-color: var(--border-strong);
+        background: rgba(255, 250, 240, 0.08);
+      }
+
+      .dl-btn.secondary:hover {
+        background: rgba(255, 250, 240, 0.16);
+      }
+
+      .steps {
+        border-top: 1px solid rgba(255, 248, 236, 0.1);
+        padding-top: 18px;
+        margin-bottom: 18px;
+      }
+
+      .steps-title {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin-bottom: 10px;
+      }
+
+      .steps ol {
+        list-style-position: inside;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        font-size: 13px;
+        color: rgba(255, 248, 238, 0.86);
+      }
+
+      code {
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: rgba(0, 0, 0, 0.28);
+        border: 1px solid rgba(255, 248, 236, 0.1);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        color: var(--accent);
+      }
+
+      .footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-size: 12.5px;
+      }
+
+      .play-link {
+        color: var(--accent);
+        text-decoration: none;
+        font-weight: 500;
+      }
+
+      .play-link:hover {
+        text-decoration: underline;
+      }
+
+      .status {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      @media (max-width: 500px) {
+        .card {
+          padding: 24px 18px 20px;
+        }
+        .dl-item {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+        .dl-btn {
+          width: 100%;
+          justify-content: center;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <header class="header">
+        <h1>Mapache y Libélula</h1>
+        <p class="subtitle">
+          Descarga el proyecto completo para ejecutarlo o editarlo en tu PC, o lleva la versión offline en un único archivo HTML.
+        </p>
+      </header>
+
+      <section class="downloads" aria-label="Opciones de descarga">
+        <div class="dl-item">
+          <div class="dl-info">
+            <h2>Código fuente completo (.zip)</h2>
+            <p><code>fox-dragonfly-sky.zip</code> · 75 KB · Vite 8 + Three.js WebGPU/TSL + iniciar.bat</p>
+          </div>
+          <a class="dl-btn" href="/fox-dragonfly-sky.zip" download="fox-dragonfly-sky.zip" data-blob-dl="/fox-dragonfly-sky.zip" data-filename="fox-dragonfly-sky.zip">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 19h16" />
+            </svg>
+            Descargar .zip
+          </a>
+        </div>
+
+        <div class="dl-item">
+          <div class="dl-info">
+            <h2>Versión offline lista para abrir (.html)</h2>
+            <p id="offline-note"><code>zorro-y-libelula-offline.html</code> · 972 KB · Listo para abrir con doble clic (sin Node.js).</p>
+          </div>
+          <a class="dl-btn secondary" href="/zorro-y-libelula-offline.html" download="zorro-y-libelula-offline.html" data-blob-dl="/zorro-y-libelula-offline.html" data-filename="zorro-y-libelula-offline.html">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 19h16" />
+            </svg>
+            Descargar .html
+          </a>
+        </div>
+      </section>
+
+      <section class="steps">
+        <div class="steps-title">Cómo correr el .zip en tu PC</div>
+        <ol>
+          <li>Descomprime <code>fox-dragonfly-sky.zip</code> y abre una terminal en esa carpeta.</li>
+          <li>Ejecuta <code>npm install</code> y luego <code>npm run dev</code> (requiere Node.js 18+).</li>
+        </ol>
+      </section>
+
+      <footer class="footer">
+        <a class="play-link" href="/">← Volver al juego</a>
+        <span id="dl-status" class="status" role="status" aria-live="polite"></span>
+      </footer>
+    </main>
+
+    <script>
+      const statusEl = document.getElementById('dl-status');
+      document.querySelectorAll('[data-blob-dl]').forEach((link) => {
+        link.addEventListener('click', async (event) => {
+          event.preventDefault();
+          const url = link.getAttribute('data-blob-dl');
+          const filename = link.getAttribute('data-filename');
+          statusEl.textContent = 'Preparando ' + filename + '…';
+          try {
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            const objUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = objUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+            statusEl.textContent = 'Descarga iniciada: ' + filename;
+          } catch (err) {
+            statusEl.textContent = 'Abriendo enlace directo…';
+            window.location.href = url;
+          }
+        });
+      });
+    </script>
+  </body>
+</html>
