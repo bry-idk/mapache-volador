@@ -211,7 +211,7 @@ export class GrimoireSpellSystem {
   _buildBook() {
     this.bookAnchor = new THREE.Group();
     this.bookAnchor.name = 'arcaneGrimoire';
-    this.bookAnchor.position.set(-0.74, 1.06, -0.34);
+    this.bookAnchor.position.set(-0.58, 0.74, -0.46);
     this.dragonflyRoot.add(this.bookAnchor);
 
     this.bookBody = new THREE.Group();
@@ -358,6 +358,21 @@ export class GrimoireSpellSystem {
     );
     this.innerRuneCircle.position.z = -0.22;
     this.circleGroup.add(this.innerRuneCircle);
+
+    this.coreRuneCircle = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.95),
+      createRuneCircleMaterial(this.uInnerRuneOpacity)
+    );
+    this.coreRuneCircle.position.z = -0.4;
+    this.circleGroup.add(this.coreRuneCircle);
+
+    // Luces reales violetas: iluminan mapache, capa y libélula al lanzar
+    this.circleLight = new THREE.PointLight(0x9a4dff, 0, 9, 1.6);
+    this.circleLight.position.set(0, 0, -0.6);
+    this.circleGroup.add(this.circleLight);
+    this.bookLight = new THREE.PointLight(0xc084ff, 0, 4, 1.8);
+    this.bookLight.position.set(0, 0.35, 0);
+    this.bookAnchor.add(this.bookLight);
   }
 
   _buildLightningPool() {
@@ -598,9 +613,9 @@ export class GrimoireSpellSystem {
 
     // --- 1. ANIMACIÓN DEL GRIMORIO FLOTANTE ---
     const bob = Math.sin(elapsed * 2.4) * 0.075;
-    const driftX = -0.76 + this.castEnergy * 0.16 + Math.sin(elapsed * 1.7) * 0.035;
-    const driftY = 1.04 + bob + this.castEnergy * 0.12;
-    const driftZ = -0.32 - this.castEnergy * 0.44;
+    const driftX = -0.58 - this.castEnergy * 0.06 + Math.sin(elapsed * 1.7) * 0.035;
+    const driftY = 0.74 + bob * 0.8 + this.castEnergy * 0.08;
+    const driftZ = -0.46 - this.castEnergy * 0.18;
     this.bookAnchor.position.set(driftX, driftY, driftZ);
 
     // Se inclina hacia el mapache y se abre de par en par al lanzar
@@ -624,6 +639,10 @@ export class GrimoireSpellSystem {
     this.circleGroup.scale.setScalar(cScale);
     this.outerRuneCircle.rotation.z = elapsed * 1.15;
     this.innerRuneCircle.rotation.z = -elapsed * 1.95;
+    this.coreRuneCircle.rotation.z = elapsed * 3.1;
+    const flick = 0.85 + Math.sin(elapsed * 41.0) * 0.1 + Math.sin(elapsed * 17.0) * 0.08;
+    this.circleLight.intensity = this.castEnergy * 38 * flick;
+    this.bookLight.intensity = 1.2 + this.castEnergy * 9 * flick;
     this.uOuterRuneOpacity.value = Math.min(1, this.castEnergy * 1.25);
     this.uInnerRuneOpacity.value = Math.min(1, this.castEnergy * 1.45);
     this.circleGroup.visible = this.castEnergy > 0.02;
