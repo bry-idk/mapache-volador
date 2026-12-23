@@ -191,6 +191,48 @@ export class SkyAudio {
     }
   }
 
+  triggerSpellCast(elapsed) {
+    if (!this.enabled || !this.ctx || elapsed - (this.lastSpellTime || -10) < 0.25) return;
+    this.lastSpellTime = elapsed;
+    const now = this.ctx.currentTime;
+
+    // 1. Destello cristalino morado (acorde ascendente brillante)
+    const freqs = [587.33, 880.0, 1174.66]; // D5 + A5 + D6
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i === 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i] * 0.92, now + i * 0.03);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 1.15, now + 0.14 + i * 0.03);
+      gain.gain.setValueAtTime(0.0, now + i * 0.03);
+      gain.gain.linearRampToValueAtTime(0.06, now + i * 0.03 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72 + i * 0.08);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(now + i * 0.03);
+      osc.stop(now + 0.95);
+    }
+
+    // 2. Chisporroteo eléctrico filtrado
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 3.2;
+      filter.frequency.setValueAtTime(1600, now);
+      filter.frequency.exponentialRampToValueAtTime(420, now + 0.36);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.master);
+      src.start(now);
+      src.stop(now + 0.42);
+    }
+  }
+
   update(flightState, flapEnergy, elapsed, inThermal, nearIsland = false, nearDragon = false) {
     if (!this.enabled || !this.ctx) return;
     const t = this.ctx.currentTime;

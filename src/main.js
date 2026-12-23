@@ -36,6 +36,7 @@ import { SkyDragonSystem } from './skyDragon.js';
 import { createDragonfly } from './dragonfly.js';
 import { createRaccoonRider } from './raccoon.js';
 import { createPurpleCape } from './cape.js';
+import { GrimoireSpellSystem } from './grimoire.js';
 import { AtmosphericParticles } from './particles.js';
 import { FlightController } from './flightController.js';
 import { SkyAudio } from './audio.js';
@@ -116,6 +117,9 @@ async function bootstrap() {
 
   const cape = createPurpleCape(scene, raccoon.spinePivot, skyAndClouds.uSunDir);
 
+  // Grimorio flotante y hechizos arcanos de runas moradas con rayos y partículas
+  const grimoire = new GrimoireSpellSystem(scene, dragonfly.root);
+
   // Partículas atmosféricas, estelas y chispas iridiscentes
   const particles = new AtmosphericParticles(scene, dragonfly.wingTips);
 
@@ -127,7 +131,7 @@ async function bootstrap() {
 
   const audio = new SkyAudio();
 
-  // --- Pipeline TSL (Rayos Solares Volumétricos Ocluidos por Profundidad + Bloom + Aberración + Grado Cinematográfico) ---
+  // --- Pipeline TSL (Rayos Solares Volumétricos + Bloom + Aberración + Filtro Cinematográfico Estilizado) ---
   const renderPipeline = new THREE.RenderPipeline(renderer);
   const scenePass = pass(scene, camera);
   const scenePassColor = scenePass.getTextureNode('output');
@@ -136,10 +140,11 @@ async function bootstrap() {
   const uChromaStrength = uniform(0.0);
   const uChromaCenter = uniform(new THREE.Vector2(0.5, 0.5));
   const chromaticPass = chromaticAberration(scenePassColor, uChromaStrength, uChromaCenter, 1.02);
-  const bloomPass = bloom(scenePassColor, PARAMS.bloomStrength, 0.44, 0.88);
+  const bloomPass = bloom(scenePassColor, PARAMS.bloomStrength, 0.38, 0.96);
   const uImmersionMist = uniform(0.0);
   const uMistTint = uniform(new THREE.Color(PRESETS[PARAMS.preset].cloudLit));
   const uSprintFx = uniform(0.0);
+  const uCastPulse = uniform(0.0);
 
   // Uniforms para dispersión volumétrica real ocluida por islas, dragón, nubes y protagonistas
   const uSunScreenUV = uniform(new THREE.Vector2(0.5, 0.25));
@@ -201,22 +206,44 @@ async function bootstrap() {
     const mistAmount = clamp(uImmersionMist.mul(0.36), 0.0, 0.36);
     base.rgb.assign(mix(base.rgb, uMistTint.mul(1.08), mistAmount));
 
-    // Contraste cinematográfico cálido/frío y calidez sutil mirando hacia el sol
+    // --- Filtro cinematográfico estilizado (anime/película de fantasía celeste) ---
     const lum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
-    const shadowTint = vec3(0.94, 0.96, 1.05);
-    const highTint = vec3(1.05, 1.01, 0.96);
-    base.rgb.assign(base.rgb.mul(mix(shadowTint, highTint, smoothstep(0.18, 0.78, lum))));
+    // 1. Split-tone pictórico: sombras azul-índigo frescas + altas luces dorado-albaricoque cálidas
+    const shadowTint = vec3(0.90, 0.94, 1.12);
+    const midTint = vec3(1.01, 0.99, 1.02);
+    const highTint = vec3(1.10, 1.02, 0.91);
+    const shadowMix = smoothstep(0.02, 0.42, lum);
+    const highMix = smoothstep(0.42, 0.95, lum);
+    const gradeTint = mix(mix(shadowTint, midTint, shadowMix), highTint, highMix);
+    base.rgb.assign(base.rgb.mul(gradeTint));
 
-    // Viñeta óptica + enfoque cinematográfico dinámico en sprint
+    // 2. Realce sutil de vibrance (aviva tonos medios y cielos sin saturar en exceso blancos/dorados)
+    const maxC = max(base.rgb.r, max(base.rgb.g, base.rgb.b));
+    const minC = min(base.rgb.r, min(base.rgb.g, base.rgb.b));
+    const satEst = maxC.sub(minC);
+    const vibranceAmt = float(1.0).add(float(0.22).mul(float(1.0).sub(clamp(satEst, 0.0, 1.0))));
+    const gLum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
+    base.rgb.assign(mix(vec3(gLum), base.rgb, vibranceAmt));
+
+    // 3. Curva S fílmica estilizada suave para negros profundos y luces cremosas
+    const cSafe = clamp(base.rgb, 0.0, 1.0);
+    const sCurve = cSafe.mul(cSafe).mul(float(3.0).sub(cSafe.mul(2.0)));
+    base.rgb.assign(mix(base.rgb, mix(sCurve, base.rgb, smoothstep(0.85, 1.6, base.rgb)), 0.30));
+
+    // 4. Toque mágico violeta sutil en los bordes al conjurar con el grimorio
     const centered = screenUV.sub(0.5);
     const dist = length(centered.mul(vec2(1.14, 1.0)));
-    const vig = smoothstep(0.94, 0.32, dist);
-    const vigDark = mix(float(0.84), float(0.64), clamp(uSprintFx, 0.0, 1.0));
-    base.rgb.assign(mix(base.rgb.mul(0.68), base.rgb, mix(vigDark, float(1.0), vig)));
+    const spellEdge = smoothstep(0.36, 0.96, dist).mul(uCastPulse).mul(0.11);
+    base.rgb.addAssign(vec3(0.50, 0.12, 0.96).mul(spellEdge));
 
-    // Grano fílmico casi imperceptible anti-banding
+    // 5. Viñeta óptica cinematográfica + enfoque dinámico en sprint
+    const vig = smoothstep(0.95, 0.30, dist);
+    const vigDark = mix(float(0.78), float(0.58), clamp(uSprintFx, 0.0, 1.0));
+    base.rgb.assign(mix(base.rgb.mul(vec3(0.52, 0.50, 0.66)), base.rgb, mix(vigDark, float(1.0), vig)));
+
+    // 6. Grano fílmico delicado anti-banding
     const grain = fract(sin(dot(screenUV.add(time.mul(0.17)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
-    base.rgb.addAssign(grain.mul(0.011));
+    base.rgb.addAssign(grain.mul(0.013));
 
     return vec4(base.rgb, 1.0);
   })();
@@ -318,7 +345,32 @@ async function bootstrap() {
   const qRoll = qs.get('roll');
   if (qRoll === 'left') flight.triggerRoll(1);
   if (qRoll === 'right') flight.triggerRoll(-1);
+  if (qs.get('cast') === '1') grimoire.setShowcaseMode(true);
   if (qs.get('drawer') === '1') ui.setOpen(true);
+
+  // Controles de hechizo con el grimorio: tecla F (toque o mantener) o clic izquierdo rápido
+  let spellQueued = false;
+  let holdSpellKey = false;
+  let leftDownTime = 0;
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
+    if (e.code === 'KeyF') {
+      if (!e.repeat) spellQueued = true;
+      holdSpellKey = true;
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyF') holdSpellKey = false;
+  });
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (e.button === 0 && PARAMS.cameraMode !== 'orbit') leftDownTime = performance.now();
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 0 && leftDownTime > 0 && performance.now() - leftDownTime < 240) {
+      spellQueued = true;
+    }
+    leftDownTime = 0;
+  });
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
@@ -350,8 +402,8 @@ async function bootstrap() {
 
     if (islandFocusActive && floatingIslands.islands[0]) {
       const target = floatingIslands.islands[0].root.position;
-      camera.position.set(target.x + 60, target.y + 8, target.z + 68);
-      camera.lookAt(target.x, target.y - 24, target.z);
+      camera.position.set(target.x + 56, target.y + 18, target.z + 64);
+      camera.lookAt(target.x, target.y - 10, target.z);
     } else if (dragonFocusActive) {
       const dp = skyDragon.curPos;
       const fwd = skyDragon.velDir;
@@ -402,6 +454,14 @@ async function bootstrap() {
     raccoon.update(dt, elapsed, flightState, dragonfly.root, wingState);
     cape.update(dt, elapsed, dragonfly.root, raccoon.root, flightState, wingState);
 
+    if (spellQueued || holdSpellKey) {
+      if (grimoire.cast(flightState, audio, elapsed)) {
+        spellQueued = false;
+      }
+    }
+    grimoire.update(dt, elapsed, flightState, camera, audio);
+    uCastPulse.value = THREE.MathUtils.lerp(uCastPulse.value, grimoire.castEnergy, Math.min(1, dt * 10));
+
     particles.update(dt, elapsed, flightState.position, flightState.quaternion, flightState, cloudSampleOut.immersion, camera);
 
     const nearIsland = floatingIslands.getNearestIslandDist(flightState.position) < 28;
@@ -420,8 +480,12 @@ async function bootstrap() {
     dragonfly,
     raccoon,
     cape,
+    grimoire,
     floatingIslands,
     skyDragon,
+    castSpell() {
+      spellQueued = true;
+    },
     setPreset(key) {
       applyPreset(key);
       ui.syncPreset(key);

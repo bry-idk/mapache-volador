@@ -13,6 +13,8 @@ import {
   normalize,
   pow,
   sin,
+  atan,
+  length,
   abs,
   min,
   max,
@@ -542,53 +544,83 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
     }
   }
 
-  // Ojos avellana-ámbar empotrados limpiamente dentro de las cuencas oscuras del antifaz
+  // Ojos estilizados expresivos tipo película de animación: aro limbal, iris ámbar-miel radial, reflejo inferior y doble brillo especular
   const eyeIrisMat = new THREE.MeshPhysicalNodeMaterial({
-    roughness: 0.05,
-    metalness: 0.06,
+    roughness: 0.03,
+    metalness: 0.08,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03
+    clearcoatRoughness: 0.02
   });
   eyeIrisMat.colorNode = Fn(() => {
     const p = normalize(positionLocal);
     const front = clamp(p.z.negate(), 0.0, 1.0);
     const r = pow(max(float(0.0), float(1.0).sub(front)), 0.5);
-    const pupil = smoothstep(0.30, 0.35, r);
-    const outerRim = smoothstep(0.56, 0.68, r);
-    const hazelInner = vec3(0.95, 0.62, 0.18);
-    const amberDark = vec3(0.36, 0.15, 0.04);
-    const iris = mix(hazelInner, amberDark, smoothstep(0.32, 0.60, r));
-    const sclera = vec3(0.05, 0.04, 0.04);
-    const col = mix(vec3(0.012, 0.012, 0.016), iris, pupil);
-    return mix(col, sclera, outerRim);
+
+    // Pupila ligeramente ovalada, profunda y muy expresiva
+    const pupilDist = length(vec2(p.x.mul(1.10), p.y.mul(0.95)));
+    const pupilMask = smoothstep(0.29, 0.34, pupilDist);
+
+    // Iris rico: castaño-espreso oscuro arriba/limbo -> ámbar tostado -> creciente miel dorada abajo
+    const irisNorm = clamp(r.sub(0.30).div(0.34), 0.0, 1.0);
+    const angle = atan(p.y, p.x);
+    const fibers = sin(angle.mul(24.0)).mul(0.5).add(0.5).mul(0.14);
+    const lowerBounce = smoothstep(0.05, -0.44, p.y).mul(smoothstep(0.64, 0.28, r));
+
+    const honeyBright = vec3(0.94, 0.56, 0.14);
+    const amberMid = vec3(0.46, 0.19, 0.05);
+    const espressoEdge = vec3(0.06, 0.025, 0.015);
+
+    const irisCol = mix(amberMid, honeyBright, lowerBounce.mul(0.85).add(fibers)).toVar();
+    irisCol.assign(mix(irisCol, espressoEdge, smoothstep(0.58, 0.96, irisNorm)));
+    // Sombra sutil bajo el párpado superior para profundidad cinematográfica
+    irisCol.mulAssign(mix(float(0.36), float(1.0), smoothstep(0.32, -0.10, p.y)));
+
+    // Esclerótica cálida discreta en el borde
+    const scleraMask = smoothstep(0.62, 0.70, r);
+    const scleraCol = mix(vec3(0.74, 0.71, 0.68), vec3(0.28, 0.24, 0.23), smoothstep(0.62, 0.90, r));
+
+    const col = mix(vec3(0.008, 0.006, 0.014), irisCol, pupilMask);
+    return mix(col, scleraCol, scleraMask);
   })();
   eyeIrisMat.emissiveNode = Fn(() => {
     const p = normalize(positionLocal);
-    const glintDir = normalize(vec3(0.28, 0.44, -0.85));
-    const catchlight = smoothstep(0.955, 0.985, dot(p, glintDir));
-    return vec3(1.0, 0.97, 0.90).mul(catchlight.mul(1.35));
+    // Creciente cálido sutil en el fondo del iris para efecto joya viva sin lavar el contraste
+    const lowerGlow = smoothstep(-0.08, -0.42, p.y)
+      .mul(smoothstep(0.60, 0.30, length(p.xy)))
+      .mul(smoothstep(0.28, 0.35, length(p.xy)));
+    const bounceCol = vec3(0.95, 0.48, 0.10).mul(lowerGlow.mul(0.38));
+
+    // Doble brillo estilizado nítido (catchlight principal + chispa secundaria del cielo)
+    const mainGlintDir = normalize(vec3(0.26, 0.40, -0.88));
+    const subGlintDir = normalize(vec3(-0.28, -0.18, -0.94));
+    const mainGlint = smoothstep(0.962, 0.986, dot(p, mainGlintDir));
+    const subGlint = smoothstep(0.982, 0.994, dot(p, subGlintDir));
+
+    const skyGlint = vec3(0.76, 0.92, 1.0).mul(subGlint.mul(1.05));
+    const sunGlint = vec3(1.0, 0.97, 0.90).mul(mainGlint.mul(1.45));
+    return bounceCol.add(sunGlint).add(skyGlint);
   })();
 
   const eyelids = [];
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.056, 22, 18), eyeIrisMat);
-    eye.position.set(side * 0.115, 0.052, -0.205); // Empotrado natural, nunca saltones
-    eye.rotation.y = side * -0.36;
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.062, 24, 20), eyeIrisMat);
+    eye.position.set(side * 0.116, 0.053, -0.206); // Empotrado con presencia estilizada detrás de los lentes
+    eye.rotation.y = side * -0.35;
     headGroup.add(eye);
 
-    const lash = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.010, 8, 18, Math.PI * 0.85), charcoalTuftMat);
-    lash.position.set(side * 0.115, 0.054, -0.211);
-    lash.rotation.y = side * -0.36;
-    lash.rotation.z = Math.PI * 0.08 + side * -0.06;
-    lash.rotation.x = -0.32;
+    const lash = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.0115, 8, 20, Math.PI * 0.88), charcoalTuftMat);
+    lash.position.set(side * 0.116, 0.056, -0.213);
+    lash.rotation.y = side * -0.35;
+    lash.rotation.z = Math.PI * 0.06 + side * -0.05;
+    lash.rotation.x = -0.30;
     headGroup.add(lash);
 
-    // Párpado carbón del antifaz (0.78 = mirada expresiva y serena, -0.14 = cerrado)
-    const lidGeo = new THREE.SphereGeometry(0.060, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    // Párpado carbón del antifaz (0.80 = mirada viva y serena, -0.14 = cerrado)
+    const lidGeo = new THREE.SphereGeometry(0.066, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
     const lid = new THREE.Mesh(lidGeo, charcoalTuftMat);
     lid.position.copy(eye.position);
-    lid.rotation.y = side * -0.36;
-    lid.rotation.x = 0.78;
+    lid.rotation.y = side * -0.35;
+    lid.rotation.x = 0.80;
     headGroup.add(lid);
     eyelids.push(lid);
   }
@@ -1147,7 +1179,7 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
     blinkAmount = Math.max(0, blinkAmount - safeDt * 6.8);
     const lidCurve = Math.sin(Math.min(1, blinkAmount) * Math.PI);
     for (const lid of eyelids) {
-      lid.rotation.x = THREE.MathUtils.lerp(0.78, -0.14, lidCurve);
+      lid.rotation.x = THREE.MathUtils.lerp(0.80, -0.14, lidCurve);
     }
 
     // Cola anillada con ondulación reactiva a sprint, giros y toneles 360°

@@ -23,6 +23,7 @@ npm run dev
 
 - **Ratón** o **`WASD` / Flechas**: dirigir el vuelo suavemente.
 - **`Shift` / `Espacio` / clic izq. sostenido**: **Sprint** con golpe de cámara, FOV dinámico y aberración cromática radial.
+- **`F` / clic izq. rápido**: **Lanzar hechizo rúnico morado** desde el grimorio flotante (runas giratorias, rayos eléctricos y chispas mágicas).
 - **`Q` / `E`** o **doble pulsación `A` / `D`**: **Giro acrobático 360° (barrel roll)** con estelas e inercia en la capa.
 - **`C`**: planear con las alas extendidas.
 - **Clic derecho + arrastrar** (o modo *Órbita*): inspeccionar al mapache y la libélula en 360°.
@@ -30,16 +31,17 @@ npm run dev
 
 ## Estructura del código
 
-- `src/main.js` — `WebGPURenderer`, `RenderPipeline` (Bloom + rayos solares volumétricos ocluidos por profundidad 3D + aberración cromática de sprint + viñeta dinámica), detección de hardware y bucle principal.
-- `src/raccoon.js` — Mapache antropomórfico con **lentes de aviador** (latón envejecido, remaches, correa de cuero y cristal traslúcido curvo), antifaz carbón, ojos avellana empotrados, orejas con física de resorte-amortiguador, pelaje peinado TSL de 22 capas, riendas dinámicas y cola anillada de 7 segmentos.
-- `src/cape.js` — **Capa imperial multicapa (4 paños Verlet independientes)**: manto principal de terciopelo jacquard morado oscuro (4.45 m) con emblema estelar y triple ribete metálico dorado, esclavina festoneada de 5 puntas, dos cintas de seda independientes, cuello alto, hombreras con gemas amatista, cadenas y física turbulenta multi-octava (ráfagas, ondas S, rizos oblicuos y aleteo Kármán).
+- `src/main.js` — `WebGPURenderer`, `RenderPipeline` (rayos solares volumétricos ocluidos por profundidad 3D + Bloom + aberración cromática de sprint + **filtro cinematográfico estilizado** con split-tone cálido/frío, vibrance, curva S fílmica y pulso arcano), detección de hardware y bucle principal.
+- `src/grimoire.js` — **Grimorio arcano flotante y hechizos morados**: libro con esquineros de latón, páginas animadas con tinta violeta luminosa, doble círculo rúnico contrarrotativo TSL, rayos eléctricos 3D, cometas mágicos, anillos de choque y destellos estelares.
+- `src/raccoon.js` — Mapache antropomórfico con **ojos estilizados expresivos** (aro limbal, iris castaño-miel radial, doble catchlight), **lentes de aviador** (latón envejecido, remaches, correa de cuero y cristal traslúcido curvo), orejas con física de resorte-amortiguador, pelaje peinado TSL de 22 capas, riendas dinámicas y cola anillada de 7 segmentos.
+- `src/cape.js` — **Capa imperial multicapa fluida (4 paños Verlet independientes)**: manto principal de terciopelo jacquard morado oscuro (4.45 m) con emblema estelar y triple filigrana dorada, esclavina festoneada de 5 puntas, dos cintas de seda serpentinas, cuello alto, hombreras con gemas amatista, cadenas y física sedosa multi-octava.
 - `src/skyDragon.js` — **Dragón celestial gigante** (~60 m de largo, ~70 m de envergadura) con escamas iridiscentes zafiro-esmeralda, alas venadas cosidas entre falanges con translucidez solar (SSS), cuerpo/cuello/cola continuos y estela de chispas etéreas surcando los cielos en amplios ochos.
-- `src/dragonfly.js` — Libélula joya iridiscente, ojos compuestos con pseudopupila óptica, montura con petate, 6 patas conectadas, abdomen de 10 segmentos y 4 alas de punta redondeada con venación Voronoi.
-- `src/floatingIslands.js` — Islas flotantes ocasionales con borde césped-roca sellado, acantilados estratificados, árboles mecidos por viento, arcos/cristales, rocas satélite y cascadas animadas en TSL.
+- `src/dragonfly.js` — Libélula joya iridiscente, ojos compuestos con pseudopupila óptica, montura con petate, 6 patas conectadas, abdomen de 10 segmentos y **4 alas ampliadas** de punta redondeada con venación Voronoi.
+- `src/floatingIslands.js` — **Islas flotantes santuario** con acantilados estratificados en terrazas, contrafuertes cónicos, árboles multicapa estilo Ghibli (esmeralda, dorados y en flor), pinos densos, arcos en ruinas con faroles, santuarios de cristal levitante con anillo rúnico, flores, raíces y cascadas animadas con espuma.
 - `src/skyAndClouds.js` — Cielo Rayleigh/Mie, **rayos crepusculares 3D volumétricos** con proyección solar coherente, doble capa de cirros altos y nubes volumétricas con multi-dispersión Beer-Powder de 2 octavas.
 - `src/noise3d.js` — Textura 3D *Perlin-Worley* (`64³`) y textura anisotrópica de mechones peinados (`512²`).
 - `src/environment.js` — Iluminación HDR (`PMREMGenerator`), sombras `PCFShadowMap`, luz de contorno, rebote esmeralda y térmicas.
 - `src/particles.js` — Motas doradas, estelas de vórtice, trazos radiales de sprint, niebla de nube y chispas iridiscentes.
 - `src/flightController.js` — Física de vuelo, toneles 360°, sprint reactivo y cámara dinámica con FOV punch y dutch-angle.
-- `src/audio.js` — Audio ambiental procedural (viento, rugido de sprint, whoosh de giro, alas, campanas de isla y resonancia armónica del dragón).
+- `src/audio.js` — Audio ambiental procedural (viento, rugido de sprint, whoosh de giro, alas, campanas de isla, resonancia del dragón y destello/chisporroteo arcano del hechizo).
 - `src/ui.js` — Botón minimalista inferior y panel desplegable compacto de parámetros.

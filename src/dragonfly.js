@@ -664,27 +664,27 @@ export function createDragonfly(sunDirUniform) {
   wingPivots.hindL.position.set(-0.25, 0.26, 0.16);
 
   wingPivots.foreR.add(
-    new THREE.Mesh(buildWingGeometry({ span: 3.45, maxChord: 0.76, isHind: false, side: 1 }), matWingR),
-    new THREE.Mesh(buildBlurFanGeometry({ span: 3.35, chord: 0.68, side: 1 }), blurFanMat)
+    new THREE.Mesh(buildWingGeometry({ span: 4.25, maxChord: 0.94, isHind: false, side: 1 }), matWingR),
+    new THREE.Mesh(buildBlurFanGeometry({ span: 4.15, chord: 0.84, side: 1 }), blurFanMat)
   );
   wingPivots.foreL.add(
-    new THREE.Mesh(buildWingGeometry({ span: 3.45, maxChord: 0.76, isHind: false, side: -1 }), matWingL),
-    new THREE.Mesh(buildBlurFanGeometry({ span: 3.35, chord: 0.68, side: -1 }), blurFanMat)
+    new THREE.Mesh(buildWingGeometry({ span: 4.25, maxChord: 0.94, isHind: false, side: -1 }), matWingL),
+    new THREE.Mesh(buildBlurFanGeometry({ span: 4.15, chord: 0.84, side: -1 }), blurFanMat)
   );
   wingPivots.hindR.add(
-    new THREE.Mesh(buildWingGeometry({ span: 3.15, maxChord: 0.96, isHind: true, side: 1 }), matWingR),
-    new THREE.Mesh(buildBlurFanGeometry({ span: 3.05, chord: 0.84, side: 1 }), blurFanMat)
+    new THREE.Mesh(buildWingGeometry({ span: 3.88, maxChord: 1.18, isHind: true, side: 1 }), matWingR),
+    new THREE.Mesh(buildBlurFanGeometry({ span: 3.76, chord: 1.04, side: 1 }), blurFanMat)
   );
   wingPivots.hindL.add(
-    new THREE.Mesh(buildWingGeometry({ span: 3.15, maxChord: 0.96, isHind: true, side: -1 }), matWingL),
-    new THREE.Mesh(buildBlurFanGeometry({ span: 3.05, chord: 0.84, side: -1 }), blurFanMat)
+    new THREE.Mesh(buildWingGeometry({ span: 3.88, maxChord: 1.18, isHind: true, side: -1 }), matWingL),
+    new THREE.Mesh(buildBlurFanGeometry({ span: 3.76, chord: 1.04, side: -1 }), blurFanMat)
   );
 
   const wingTips = [new THREE.Object3D(), new THREE.Object3D(), new THREE.Object3D(), new THREE.Object3D()];
-  wingTips[0].position.set(3.34, 0.0, 0.08);
-  wingTips[1].position.set(-3.34, 0.0, 0.08);
-  wingTips[2].position.set(3.04, 0.0, 0.14);
-  wingTips[3].position.set(-3.04, 0.0, 0.14);
+  wingTips[0].position.set(4.12, 0.0, 0.10);
+  wingTips[1].position.set(-4.12, 0.0, 0.10);
+  wingTips[2].position.set(3.74, 0.0, 0.17);
+  wingTips[3].position.set(-3.74, 0.0, 0.17);
   wingPivots.foreR.add(wingTips[0]);
   wingPivots.foreL.add(wingTips[1]);
   wingPivots.hindR.add(wingTips[2]);

@@ -107,8 +107,8 @@ function createClothLayer({
       if (i + 1 < cols) addConstraint(id, id + 1, 1.0);
       if (j + 1 < rows) addConstraint(id, id + cols, 1.0);
       if (i + 1 < cols && j + 1 < rows) {
-        addConstraint(id, id + cols + 1, 0.72);
-        addConstraint(id + 1, id + cols, 0.72);
+        addConstraint(id, id + cols + 1, 0.42);
+        addConstraint(id + 1, id + cols, 0.42);
       }
       if (i + 2 < cols) addConstraint(id, id + 2, bendUStiffness);
       if (j + 2 < rows) addConstraint(id, id + cols * 2, bendVStiffness);
@@ -399,17 +399,17 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
 
   // --- 3. CONSTRUCCIÓN DE LOS 4 PAÑOS VERLET ---
 
-  // Capa 1: Manto principal (4.45 m)
+  // Capa 1: Manto principal (4.45 m) — seda/terciopelo fluido con pliegues vivos
   const mainLayer = createClothLayer({
     cols: 22,
     rows: 38,
     topWidth: 0.58,
-    bottomWidth: 1.92,
+    bottomWidth: 1.98,
     length: 4.45,
     widthExp: 0.84,
-    initialDrop: 0.18,
-    bendUStiffness: 0.15,
-    bendVStiffness: 0.24,
+    initialDrop: 0.28,
+    bendUStiffness: 0.045,
+    bendVStiffness: 0.055,
     material: mainClothMat,
     castShadow: true,
     anchorOffsetFn: (u) => new THREE.Vector3(
@@ -425,17 +425,17 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     }
   });
 
-  // Capa 2: Esclavina superior festoneada de 5 puntas (1.62 m) sobre los hombros
+  // Capa 2: Esclavina superior festoneada de 5 puntas (1.68 m) sobre los hombros
   const shoulderLayer = createClothLayer({
     cols: 18,
     rows: 16,
     topWidth: 0.62,
-    bottomWidth: 1.44,
-    length: 1.62,
+    bottomWidth: 1.48,
+    length: 1.68,
     widthExp: 0.80,
-    initialDrop: 0.14,
-    bendUStiffness: 0.20,
-    bendVStiffness: 0.28,
+    initialDrop: 0.20,
+    bendUStiffness: 0.06,
+    bendVStiffness: 0.07,
     material: mantleClothMat,
     castShadow: true,
     anchorOffsetFn: (u) => new THREE.Vector3(
@@ -451,18 +451,18 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     }
   });
 
-  // Capa 3A & 3B: Dos cintas/banderolas de seda independientes a ambos lados bajo el manto
+  // Capa 3A & 3B: Dos cintas/banderolas de seda muy fluidas e independientes
   const makeRibbonLayer = (side, len) =>
     createClothLayer({
       cols: 5,
       rows: 26,
       topWidth: 0.15,
-      bottomWidth: 0.25,
+      bottomWidth: 0.26,
       length: len,
       widthExp: 0.72,
-      initialDrop: 0.26,
-      bendUStiffness: 0.22,
-      bendVStiffness: 0.18,
+      initialDrop: 0.36,
+      bendUStiffness: 0.06,
+      bendVStiffness: 0.045,
       material: ribbonMat,
       castShadow: false,
       anchorOffsetFn: (u) => new THREE.Vector3(
@@ -473,8 +473,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
       hemShapeFn: (u, v) => v * (side > 0 ? u : 1.0 - u) * 0.28
     });
 
-  const ribbonLeft = makeRibbonLayer(-1, 3.65);
-  const ribbonRight = makeRibbonLayer(1, 3.35);
+  const ribbonLeft = makeRibbonLayer(-1, 3.72);
+  const ribbonRight = makeRibbonLayer(1, 3.42);
 
   const allLayers = [mainLayer, shoulderLayer, ribbonLeft, ribbonRight];
 
@@ -504,9 +504,10 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
         const idx = j * cols + i;
         tmpAnchor.copy(localAnchors[i]).applyMatrix4(mantleGroup.matrixWorld).applyMatrix4(tmpInvRoot);
         const hemZ = hemShapeFn ? hemShapeFn(u, v) : 0;
-        const drape = Math.sin(u * Math.PI * 5.0 + v * 2.5) * 0.055 * v;
+        const drape = Math.sin(u * Math.PI * 5.0 + v * 3.8) * 0.11 * v;
+        const waveY = Math.sin(v * Math.PI * 2.8) * 0.22 * v;
         const x = tmpAnchor.x + (u - 0.5) * (rowWidth - topWidth) + xBias * v;
-        const y = tmpAnchor.y - v * initialDrop + yBias * v + Math.sin(v * Math.PI * 1.35) * 0.06 + drape;
+        const y = tmpAnchor.y - v * initialDrop + yBias * v + waveY + drape;
         const z = tmpAnchor.z + v * length + hemZ;
 
         positions[idx * 3 + 0] = x;
@@ -531,13 +532,13 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     tmpInvRoot.copy(dragonflyRoot.matrixWorld).invert();
 
     resetLayer(mainLayer, 0.0, 0.0);
-    resetLayer(shoulderLayer, 0.055, 0.0);
-    resetLayer(ribbonLeft, -0.14, -0.34);
-    resetLayer(ribbonRight, -0.14, 0.34);
+    resetLayer(shoulderLayer, 0.08, 0.0);
+    resetLayer(ribbonLeft, -0.18, -0.38);
+    resetLayer(ribbonRight, -0.18, 0.38);
   }
 
   /**
-   * Solver Verlet aerodinámico con ráfagas coherentes, ondas S viajeras, rizos oblicuos y aleteo Kármán.
+   * Solver Verlet aerodinámico suave: tela viva que cae, ondea en crestas profundas y reacciona al viento.
    */
   function stepLayer(layer, params) {
     const {
@@ -571,13 +572,13 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     const subDt = safeDt / subSteps;
     const dtSq = subDt * subDt;
     const invSubDt = 1.0 / Math.max(0.002, subDt);
-    const waveSpeed = (5.8 + relSpeed * 0.17 * windMul) * (0.92 + gustEnv * 0.18);
+    const waveSpeed = (6.6 + relSpeed * 0.19 * windMul) * (0.90 + gustEnv * 0.22);
 
     for (let s = 0; s < subSteps; s++) {
       for (let j = 1; j < rows; j++) {
         const v = j / (rows - 1);
-        const env = Math.pow(v, 1.15);
-        const edgeTailEnv = v * v;
+        const env = Math.pow(v, 0.92);
+        const edgeTailEnv = Math.pow(v, 1.35);
 
         for (let i = 0; i < cols; i++) {
           const u = i / (cols - 1);
@@ -631,61 +632,81 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
           ny /= nLen;
           nz /= nLen;
 
-          // Campo de viento turbulento multi-octava (ondas S viajeras + rizos oblicuos + aleteo Kármán)
+          // Campo de viento orgánico y expresivo: ondas S profundas + pliegues diagonales + látigo Kármán
           const tPhase = elapsed * waveSpeed + phaseShift;
-          const sWave = Math.sin(tPhase - v * 6.8) * (4.8 + sprintEnergy * 3.2) * waveScale * gustEnv * env;
-          const obliqueCrease = Math.sin(tPhase * 0.85 - v * 8.6 + (u - 0.5) * 5.8) * (2.8 + sprintEnergy * 2.1) * waveScale * gustEnv * env;
+          const sWave =
+            (Math.sin(tPhase - v * 7.6) * (9.2 + sprintEnergy * 5.2) +
+              Math.sin(tPhase * 0.56 - v * 4.2 + 0.9) * (4.6 + sprintEnergy * 2.2)) *
+            waveScale *
+            gustEnv *
+            env;
+          const obliqueCrease =
+            Math.sin(tPhase * 0.92 - v * 10.4 + (u - 0.5) * 6.8) *
+            (6.4 + sprintEnergy * 3.8) *
+            waveScale *
+            gustEnv *
+            env;
           const karmanWhip =
-            Math.sin(elapsed * (14.0 + speedNorm * 7.8) + phaseShift * 1.7 - v * 14.8 + (u - 0.5) * 6.6) *
+            Math.sin(elapsed * (15.5 + speedNorm * 8.5) + phaseShift * 1.7 - v * 15.8 + (u - 0.5) * 7.2) *
             flutterAmp *
-            (0.42 + edgeDist * 0.78) *
-            (1.0 + sprintEnergy * 0.65) *
+            (0.45 + edgeDist * 0.90) *
+            (1.0 + sprintEnergy * 0.72) *
             gustEnv *
             edgeTailEnv;
-          const softPleat = Math.sin(u * Math.PI * 5.0 + elapsed * 2.2 - v * 2.8 + phaseShift) * (2.6 + sprintEnergy * 1.6) * waveScale * env;
-          const flapVortex = Math.sin(elapsed * 22.0 - v * 5.4 + phaseShift) * downwash * 2.4 * env;
+          const softPleat =
+            Math.sin(u * Math.PI * 6.0 + elapsed * 2.6 - v * 4.2 + phaseShift) *
+            (4.8 + sprintEnergy * 2.4) *
+            waveScale *
+            env;
+          const lateralRipple =
+            Math.sin(tPhase * 0.72 - v * 7.0 + u * 4.2) *
+            (4.4 + sprintEnergy * 2.8) *
+            waveScale *
+            gustEnv *
+            env;
+          const flapVortex = Math.sin(elapsed * 22.0 - v * 5.8 + phaseShift) * downwash * 3.8 * env;
 
-          // Velocidad relativa del aire respecto a la tela (fuerte arrastre hacia atrás +Z por vuelo rápido)
+          // Tensión +Z moderada: permite que la tela forme arcos, valles y olas fluidas en vez de tensarse como tabla
           const relAirX =
-            turnInertX * 0.45 +
+            turnInertX * 0.52 +
             lateralSplay * env +
-            Math.sin(elapsed * 3.6 + phaseShift - v * 5.0 + u * 3.0) * (2.6 + sprintEnergy * 2.0) * gustEnv * env -
-            vClothX * 0.38;
+            lateralRipple -
+            vClothX * 0.26;
           const relAirY =
-            (sWave * 0.45 + obliqueCrease * 0.42 + karmanWhip * 0.40) -
-            vClothY * 0.42;
+            (sWave * 0.55 + obliqueCrease * 0.50 + karmanWhip * 0.45) -
+            vClothY * 0.26;
           const relAirZ =
-            (15.5 + relSpeed * 0.55 + speedAccel * 0.32) * windMul * zTensionScale * (0.88 + gustEnv * 0.22) -
-            vClothZ * 0.36;
+            (7.4 + relSpeed * 0.24 + speedAccel * 0.22) * windMul * zTensionScale * (0.82 + gustEnv * 0.26) -
+            vClothZ * 0.28;
 
-          // Arrastre aerodinámico normal + fricción tangencial sutil
+          // Arrastre aerodinámico suave + sustentación local sobre las caras plegadas
           const vDotN = relAirX * nx + relAirY * ny + relAirZ * nz;
-          const dragScale = (0.52 + 0.48 * v) * 0.55;
-          const pressX = nx * vDotN * dragScale + (relAirX - nx * vDotN) * 0.08;
-          const pressY = ny * vDotN * dragScale + (relAirY - ny * vDotN) * 0.08;
-          const pressZ = nz * vDotN * dragScale * 0.40 + (relAirZ - nz * vDotN) * 0.16;
+          const dragScale = (0.48 + 0.52 * v) * 0.46;
+          const pressX = nx * vDotN * dragScale + (relAirX - nx * vDotN) * 0.06;
+          const pressY = ny * vDotN * dragScale + (relAirY - ny * vDotN) * 0.06;
+          const pressZ = nz * vDotN * dragScale * 0.30 + (relAirZ - nz * vDotN) * 0.12;
 
           // Inercia helicoidal y expansión centrífuga en toneles 360°
-          const spiralX = -rollRate * (py - 0.85) * 4.2 * env + Math.abs(rollRate) * (u - 0.5) * 4.4 * env;
-          const spiralY = rollRate * px * 4.2 * env;
+          const spiralX = -rollRate * (py - 0.85) * 5.2 * env + Math.abs(rollRate) * (u - 0.5) * 5.4 * env;
+          const spiralY = rollRate * px * 5.2 * env;
 
           const fx =
-            turnInertX * env +
-            lateralSplay * 0.85 * env +
+            turnInertX * 1.15 * env +
+            lateralSplay * env +
             pressX +
             spiralX +
-            karmanWhip * 0.46 +
-            Math.sin(elapsed * 3.4 + phaseShift - v * 5.0 + u * 3.4) * 2.4 * gustEnv * env * windMul;
+            karmanWhip * 0.55 +
+            lateralRipple * windMul;
           const fy =
-            -3.35 +
+            -4.25 +
             liftBias +
-            1.45 * (0.35 + 0.65 * speedNorm) +
+            1.65 * (0.30 + 0.70 * speedNorm) +
             pitchInertY * env +
             pressY +
             spiralY +
-            (sWave + obliqueCrease * 0.72 + karmanWhip * 0.65 + softPleat + flapVortex) * windMul;
+            (sWave + obliqueCrease * 0.82 + karmanWhip * 0.72 + softPleat + flapVortex) * windMul;
           const fz =
-            (16.2 + relSpeed * 0.56 + speedAccel * 0.30) * windMul * zTensionScale * (0.62 + 0.38 * v) +
+            (7.8 + relSpeed * 0.25 + speedAccel * 0.22) * windMul * zTensionScale * (0.52 + 0.48 * v) +
             pressZ;
 
           positions[p3] = px + vx + fx * dtSq;
@@ -694,7 +715,7 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
         }
       }
 
-      // Iteraciones de restricciones + colisiones + bandas limpias de separación entre capas
+      // Iteraciones de restricciones + colisiones + separación orgánica sin aplanar la tela
       for (let iter = 0; iter < iterations; iter++) {
         for (let i = 0; i < cols; i++) {
           tmpAnchor.copy(localAnchors[i]).applyMatrix4(mantleGroup.matrixWorld).applyMatrix4(tmpInvRoot);
@@ -736,10 +757,9 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
           }
         }
 
-        // Colisiones suaves con cabeza/cuerpo/abdomen y separación orgánica entre capas
         for (let j = 1; j < rows; j++) {
           const v = j / (rows - 1);
-          const minCenterFloorY = 0.22 + minFloorYOffset - v * 0.10;
+          const minCenterFloorY = 0.20 + minFloorYOffset - v * 0.14;
           const refLayer = overLayer || underLayer;
           const refJ = refLayer ? Math.min(refLayer.rows - 1, Math.round(v * (layer.length / refLayer.length) * (refLayer.rows - 1))) : 0;
 
@@ -749,8 +769,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
             let py = positions[p3 + 1];
             let pz = positions[p3 + 2];
 
-            // Nunca dejar que una tela vuelva hacia delante sobre la nuca del mapache
-            const minZ = 0.08 + v * 0.28;
+            // Evita únicamente que la tela regrese hacia delante sobre la cara/nuca
+            const minZ = 0.08 + v * 0.24;
             if (pz < minZ) pz = minZ;
 
             for (let c = 0; c < colliders.length; c++) {
@@ -772,28 +792,28 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
               py = minCenterFloorY;
             }
 
-            // Esclavina superior: flota limpiamente 5..24 cm por encima del manto principal sin volarse hacia arriba
+            // Esclavina superior: cascada sedosa sobre el manto principal sin inflarse hacia arriba
             if (overLayer) {
               const u = i / (cols - 1);
               const mainI = Math.min(overLayer.cols - 1, Math.round(u * (overLayer.cols - 1)));
               const m3 = (refJ * overLayer.cols + mainI) * 3;
-              const minClearY = overLayer.positions[m3 + 1] + 0.045 + v * 0.042;
-              const maxClearY = overLayer.positions[m3 + 1] + 0.16 + v * 0.20;
+              const minClearY = overLayer.positions[m3 + 1] + 0.045 + v * 0.050;
+              const softMaxY = overLayer.positions[m3 + 1] + 0.20 + v * 0.28;
               if (py < minClearY) {
                 py = minClearY;
-              } else if (py > maxClearY) {
-                py += (maxClearY - py) * 0.45;
+              } else if (py > softMaxY) {
+                py += (softMaxY - py) * 0.42;
               }
             }
 
-            // Cintas inferiores: fluyen por debajo o a los flancos del manto principal, nunca disparadas al cielo
+            // Cintas inferiores: amplísima libertad lateral y vertical con solo un freno suave sobre el manto
             if (underLayer) {
-              const sideU = lateralSplay < 0 ? 0.14 : 0.86;
+              const sideU = lateralSplay < 0 ? 0.12 : 0.88;
               const mainI = Math.min(underLayer.cols - 1, Math.round(sideU * (underLayer.cols - 1)));
               const m3 = (refJ * underLayer.cols + mainI) * 3;
-              const maxRibbonY = underLayer.positions[m3 + 1] + 0.06 + v * 0.14;
-              if (py > maxRibbonY) {
-                py += (maxRibbonY - py) * 0.35;
+              const softCeilY = underLayer.positions[m3 + 1] + 0.24 + v * 0.30;
+              if (py > softCeilY) {
+                py += (softCeilY - py) * 0.24;
               }
             }
 
@@ -822,18 +842,18 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     const sprintEnergy = flightState.sprintEnergy || 0;
     const windMul = PARAMS.capeWind;
     const downwash = wingState ? wingState.downwashPulse : 0;
-    const turnInertX = THREE.MathUtils.clamp(-(flightState.turnRate || 0) * 8.4, -13.0, 13.0);
+    const turnInertX = THREE.MathUtils.clamp(-(flightState.turnRate || 0) * 10.5, -16.0, 16.0);
     const rollRate = flightState.rollRate || 0;
-    const pitchInertY = THREE.MathUtils.clamp(-(flightState.pitchRate || 0) * 4.2, -6.0, 6.0);
+    const pitchInertY = THREE.MathUtils.clamp(-(flightState.pitchRate || 0) * 5.2, -7.5, 7.5);
     const speedAccel = THREE.MathUtils.clamp((relSpeed - prevSpeed) / Math.max(0.008, safeDt), -18, 28);
     prevSpeed = relSpeed;
 
     // Envolvente orgánica de ráfagas de viento de alta altitud (respira y acelera con sprint)
     const gustEnv =
-      0.78 +
-      0.22 * Math.sin(elapsed * 1.45) * Math.cos(elapsed * 0.83) +
-      0.12 * Math.sin(elapsed * 3.1) +
-      sprintEnergy * 0.42;
+      0.84 +
+      0.28 * Math.sin(elapsed * 1.55) * Math.cos(elapsed * 0.87) +
+      0.16 * Math.sin(elapsed * 3.3) +
+      sprintEnergy * 0.48;
 
     const shared = {
       safeDt,
@@ -850,53 +870,53 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
       speedAccel
     };
 
-    // 1. Manto imperial principal (4 subpasos × 5 iteraciones)
+    // 1. Manto imperial principal: seda pesada y fluida con grandes crestas S viajeras
     stepLayer(mainLayer, {
       ...shared,
       subSteps: 4,
-      iterations: 5,
-      damping: 0.974,
+      iterations: 4,
+      damping: 0.985,
       phaseShift: 0.0,
-      waveScale: 1.0,
-      flutterAmp: 4.8,
-      liftBias: 0.0,
+      waveScale: 1.18,
+      flutterAmp: 7.4,
+      liftBias: 0.15,
       lateralSplay: 0.0,
-      zTensionScale: 1.0,
+      zTensionScale: 0.92,
       minFloorYOffset: 0.0,
       overLayer: null,
       underLayer: null
     });
 
-    // 2. Esclavina superior festoneada (cascada real sobre el manto con ondas desfasadas limpias)
+    // 2. Esclavina superior festoneada: ondea suave y pegada al flujo del manto sin abombarse
     stepLayer(shoulderLayer, {
       ...shared,
       subSteps: 3,
-      iterations: 4,
-      damping: 0.966,
+      iterations: 3,
+      damping: 0.978,
       phaseShift: 1.35,
-      waveScale: 0.72,
-      flutterAmp: 4.2,
-      liftBias: 0.14,
+      waveScale: 0.62,
+      flutterAmp: 4.6,
+      liftBias: -0.95,
       lateralSplay: 0.0,
-      zTensionScale: 1.24,
+      zTensionScale: 1.08,
       minFloorYOffset: 0.08,
       overLayer: mainLayer,
       underLayer: null
     });
 
-    // 3. Cintas de seda izquierda y derecha (danzan ágilmente a los lados y bajo el manto)
+    // 3. Cintas de seda izquierda y derecha: ligeras y serpentinas a los flancos
     stepLayer(ribbonLeft, {
       ...shared,
       subSteps: 3,
-      iterations: 4,
-      damping: 0.970,
+      iterations: 3,
+      damping: 0.988,
       phaseShift: 2.35,
-      waveScale: 0.85,
-      flutterAmp: 5.2,
-      liftBias: -0.35,
-      lateralSplay: -2.6 - sprintEnergy * 1.1,
-      zTensionScale: 1.12,
-      minFloorYOffset: -0.14,
+      waveScale: 1.25,
+      flutterAmp: 8.6,
+      liftBias: -0.25,
+      lateralSplay: -3.1 - sprintEnergy * 1.3,
+      zTensionScale: 0.88,
+      minFloorYOffset: -0.18,
       overLayer: null,
       underLayer: mainLayer
     });
@@ -904,15 +924,15 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     stepLayer(ribbonRight, {
       ...shared,
       subSteps: 3,
-      iterations: 4,
-      damping: 0.970,
-      phaseShift: 3.70,
-      waveScale: 0.85,
-      flutterAmp: 5.2,
-      liftBias: -0.35,
-      lateralSplay: 2.6 + sprintEnergy * 1.1,
-      zTensionScale: 1.12,
-      minFloorYOffset: -0.14,
+      iterations: 3,
+      damping: 0.988,
+      phaseShift: 3.85,
+      waveScale: 1.25,
+      flutterAmp: 8.6,
+      liftBias: -0.25,
+      lateralSplay: 3.1 + sprintEnergy * 1.3,
+      zTensionScale: 0.88,
+      minFloorYOffset: -0.18,
       overLayer: null,
       underLayer: mainLayer
     });
