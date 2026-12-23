@@ -182,6 +182,7 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
   const uFurLength = uniform(PARAMS.furLength);
   const uWindVec = uniform(new THREE.Vector3(0, -0.018, 0.088));
   const uFurTimeScale = uniform(1.0);
+  const uMagicGlow = uniform(0.0);
 
   const coreMat = new THREE.MeshStandardNodeMaterial({
     vertexColors: true,
@@ -194,7 +195,7 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
   // --- SHADER AAA DE PELAJE PEINADO TSL (18/14 shells, Marschner sheen + guard-hair tips) ---
   const createShellFurMaterial = (tileU = 6.2, tileV = 4.2, shellMultiplier = 1.0) => {
     const mat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.90,
+      roughness: 0.88,
       metalness: 0.0,
       envMapIntensity: 0.30,
       side: THREE.DoubleSide
@@ -213,7 +214,7 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
           .add(positionLocal.x.mul(13.0))
           .add(positionLocal.z.mul(10.0))
           .add(positionLocal.y.mul(7.0))
-      ).mul(0.015).mul(h.mul(h));
+      ).mul(0.014).mul(h.mul(h));
 
       const N = normalize(normalLocal);
       const rawFlow = uWindVec.add(vec3(0.0, -0.016, 0.022));
@@ -234,33 +235,36 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
       const clump = texSample.g;
       const fiberSheen = texSample.b;
 
-      const threshold = pow(h, 0.88).mul(0.84).add(0.03);
-      Discard(strandH.lessThan(threshold).and(h.greaterThan(0.02)));
+      const threshold = pow(h, 1.02).mul(0.76).add(0.04);
+      Discard(strandH.lessThan(threshold).and(h.greaterThan(0.03)));
 
-      // Oclusión profunda de subpelaje a puntas definidas
-      const rootAO = mix(float(0.32), float(1.05), pow(h, 0.68));
-      const clumpShade = mix(float(0.74), float(1.16), clump);
+      // Oclusión suave de subpelaje a puntas definidas (evita aspecto de hollín granulado en bandas oscuras)
+      const rootAO = mix(float(0.46), float(1.06), pow(h, 0.62));
+      const clumpShade = mix(float(0.82), float(1.12), clump);
 
-      // Puntas plateadas SOLO en pelaje gris/claro: el antifaz, orejas y anillos carbón se mantienen oscuros y aterciopelados
+      // Puntas plateadas SOLO en pelaje gris/claro: el antifaz, orejas y anillos carbón se mantienen aterciopelados
       const aLum = dot(aCol, vec3(0.2126, 0.7152, 0.0722));
       const lightFurGate = smoothstep(0.04, 0.22, aLum);
       const guardMask = smoothstep(0.62, 0.96, h).mul(smoothstep(0.42, 0.88, fiberSheen)).mul(lightFurGate);
-      const tipTone = mix(aCol, mix(aCol, vec3(0.76, 0.75, 0.73), 0.22), guardMask);
+      const tipTone = mix(aCol, mix(aCol, vec3(0.78, 0.77, 0.75), 0.24), guardMask);
 
       return tipTone.mul(rootAO).mul(clumpShade);
     })();
 
-    // Contraluz dorado fino en emissiveNode para perfilar silueta sin lavar el albedo oscuro
+    // Contraluz dorado fino + rebote violeta mágico del grimorio al lanzar hechizos
     mat.emissiveNode = Fn(() => {
       const h = aH;
       const N = normalize(normalWorld);
       const V = normalize(positionViewDirection);
       const ndv = clamp(dot(N, V), 0.0, 1.0);
-      const rim = pow(float(1.0).sub(ndv), 3.4);
+      const rim = pow(float(1.0).sub(ndv), 3.2);
       const backSun = clamp(dot(V.negate(), sunDirUniform).mul(0.55).add(0.45), 0.0, 1.0);
       const aLum = dot(aCol, vec3(0.2126, 0.7152, 0.0722));
-      const rimScale = mix(float(0.42), float(1.0), smoothstep(0.04, 0.22, aLum));
-      return vec3(1.0, 0.79, 0.52).mul(rim).mul(backSun.mul(0.85).add(0.20)).mul(mix(0.18, 1.0, h)).mul(0.18).mul(rimScale);
+      const rimScale = mix(float(0.44), float(1.0), smoothstep(0.04, 0.22, aLum));
+      const sunRim = vec3(1.0, 0.79, 0.52).mul(rim).mul(backSun.mul(0.85).add(0.20)).mul(mix(0.18, 1.0, h)).mul(0.18).mul(rimScale);
+      // Luz mágica violeta reactiva al grimorio (más intensa en la silueta y lado izquierdo/frontal)
+      const spellRim = vec3(0.64, 0.22, 1.0).mul(rim.mul(0.85).add(0.15)).mul(uMagicGlow).mul(mix(0.25, 1.0, h)).mul(0.38);
+      return sunRim.add(spellRim);
     })();
 
     return mat;
@@ -1202,6 +1206,9 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
     root,
     spinePivot,
     headGroup,
+    setMagicGlow(v) {
+      uMagicGlow.value = v;
+    },
     update
   };
 }

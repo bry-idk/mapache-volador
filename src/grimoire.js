@@ -17,15 +17,16 @@ import {
   length,
   max,
   uv,
+  fract,
   time
 } from 'three/tsl';
 
 /**
  * Construye un rayo eléctrico 3D con grosor real (cinta doble perpendicular / cruzada)
- * para que sea claramente visible y capture el Bloom en WebGPU y WebGL2.
+ * y extremos afinados para que capture el Bloom sin bordes cuadrados.
  */
 function createLightningBoltMesh(segments, material) {
-  const quadVerts = segments * 2 * 4; // 2 planos cruzados por segmento
+  const quadVerts = segments * 2 * 4;
   const positions = new Float32Array(quadVerts * 3);
   const uvs = new Float32Array(quadVerts * 2);
   const indices = [];
@@ -67,13 +68,13 @@ const _lSideA = new THREE.Vector3();
 const _lSideB = new THREE.Vector3();
 const _lUp = new THREE.Vector3(0, 1, 0);
 
-function updateLightningBolt(bolt, start, end, jitterAmp, width, seedPhase) {
+function updateLightningBolt(bolt, start, end, jitterAmp, width, seedPhase, forkOutStart = null, forkOutEnd = null) {
   const { pts, segments, positions, posAttr } = bolt;
   _lDir.subVectors(end, start);
   const totalLen = _lDir.length();
   if (totalLen < 0.01) {
     bolt.mesh.visible = false;
-    return;
+    return false;
   }
   bolt.mesh.visible = true;
   _lDir.divideScalar(totalLen);
@@ -88,8 +89,8 @@ function updateLightningBolt(bolt, start, end, jitterAmp, width, seedPhase) {
     p.lerpVectors(start, end, f);
     if (i > 0 && i < segments) {
       const env = Math.sin(f * Math.PI);
-      const n1 = Math.sin(i * 12.7 + seedPhase * 29.0) * 0.65 + Math.cos(i * 5.3 - seedPhase * 17.0) * 0.35;
-      const n2 = Math.cos(i * 9.1 + seedPhase * 23.0) * 0.65 + Math.sin(i * 6.9 + seedPhase * 13.0) * 0.35;
+      const n1 = Math.sin(i * 11.3 + seedPhase * 27.0) * 0.62 + Math.cos(i * 5.7 - seedPhase * 19.0) * 0.38;
+      const n2 = Math.cos(i * 8.9 + seedPhase * 21.0) * 0.62 + Math.sin(i * 6.3 + seedPhase * 15.0) * 0.38;
       p.addScaledVector(_lSideA, n1 * jitterAmp * env);
       p.addScaledVector(_lSideB, n2 * jitterAmp * env);
     }
@@ -100,7 +101,7 @@ function updateLightningBolt(bolt, start, end, jitterAmp, width, seedPhase) {
     const p0 = pts[s];
     const p1 = pts[s + 1];
     const fMid = (s + 0.5) / segments;
-    const w = width * (0.65 + Math.sin(fMid * Math.PI) * 0.7);
+    const w = width * (0.48 + Math.sin(fMid * Math.PI) * 0.88);
 
     // Plano A
     positions[ptr++] = p0.x - _lSideA.x * w; positions[ptr++] = p0.y - _lSideA.y * w; positions[ptr++] = p0.z - _lSideA.z * w;
@@ -115,56 +116,93 @@ function updateLightningBolt(bolt, start, end, jitterAmp, width, seedPhase) {
     positions[ptr++] = p1.x + _lSideB.x * w; positions[ptr++] = p1.y + _lSideB.y * w; positions[ptr++] = p1.z + _lSideB.z * w;
   }
   posAttr.needsUpdate = true;
+
+  if (forkOutStart && forkOutEnd) {
+    const forkIdx = Math.max(2, Math.min(segments - 2, Math.floor(segments * (0.35 + (Math.sin(seedPhase * 9.0) * 0.5 + 0.5) * 0.30))));
+    forkOutStart.copy(pts[forkIdx]);
+    const fSign = Math.sin(seedPhase * 13.7) >= 0 ? 1 : -1;
+    forkOutEnd.copy(pts[forkIdx])
+      .addScaledVector(_lDir, totalLen * 0.34)
+      .addScaledVector(_lSideA, fSign * totalLen * 0.24)
+      .addScaledVector(_lSideB, Math.cos(seedPhase * 11.1) * totalLen * 0.16);
+  }
+  return true;
 }
 
 /**
- * Construye un material TSL de círculo rúnico arcano (sigilos geométricos + glifos + hexagrama morado HDR).
+ * Construye un material TSL de círculo rúnico arcano con alto contraste:
+ * - Anillos concéntricos nítidos + banda de glifos + hexagrama/estrella + onda expansiva de energía
+ * - Paleta morado real intenso -> amatista eléctrico (controlada para evitar lavado blanco sobre cielo brillante)
  */
-function createRuneCircleMaterial(uOpacity) {
+function createRuneCircleMaterial(uOpacity, variant = 'outer') {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending
+    blending: THREE.NormalBlending
   });
   mat.colorNode = Fn(() => {
     const p = uv().sub(0.5).mul(2.0);
     const r = length(p);
     const ang = atan(p.y, p.x);
 
-    // Anillos concéntricos nítidos
-    const outerRing = smoothstep(0.032, 0.008, abs(r.sub(0.88)));
-    const midRing = smoothstep(0.025, 0.006, abs(r.sub(0.72)));
-    const innerRing = smoothstep(0.024, 0.006, abs(r.sub(0.46)));
-    const coreGlow = pow(smoothstep(0.32, 0.0, r), 2.8).mul(0.45);
+    // Anillos concéntricos finos y afilados
+    const outerRing = smoothstep(0.028, 0.006, abs(r.sub(0.90)));
+    const midRing = smoothstep(0.020, 0.005, abs(r.sub(0.72)));
+    const innerRing = smoothstep(0.020, 0.005, abs(r.sub(0.46)));
+    const coreRing = smoothstep(0.018, 0.004, abs(r.sub(0.24)));
 
-    // Glifos rúnicos modulados alrededor de la banda entre 0.72 y 0.88
-    const inGlyphBand = smoothstep(0.73, 0.76, r).mul(smoothstep(0.87, 0.84, r));
-    const runeTicks = smoothstep(0.42, 0.82, sin(ang.mul(24.0))).mul(
-      smoothstep(0.15, 0.75, sin(ang.mul(12.0).add(r.mul(26.0))))
+    // Banda de glifos y marcas radiales de precisión
+    const inGlyphBand = smoothstep(0.74, 0.77, r).mul(smoothstep(0.88, 0.85, r));
+    const tickMask = smoothstep(0.56, 0.90, cos(ang.mul(variant === 'inner' ? 18.0 : 28.0)));
+    const glyphStroke = smoothstep(0.20, 0.78, sin(ang.mul(14.0).add(r.mul(32.0)))).mul(
+      smoothstep(0.18, 0.76, cos(ang.mul(7.0).sub(r.mul(22.0))))
     );
-    const glyphs = inGlyphBand.mul(runeTicks).mul(1.05);
+    const glyphs = inGlyphBand.mul(tickMask.mul(0.65).add(glyphStroke.mul(0.88)));
 
-    // Estrella / hexagrama geométrico giratorio de 6 puntas (dos triángulos)
-    const sector1 = abs(cos(ang.mul(1.5).add(0.0))).mul(0.68);
-    const star1 = smoothstep(0.028, 0.006, abs(r.sub(float(0.48).div(max(sector1, 0.36))))).mul(smoothstep(0.74, 0.68, r));
-    const sector2 = abs(sin(ang.mul(1.5))).mul(0.68);
-    const star2 = smoothstep(0.028, 0.006, abs(r.sub(float(0.48).div(max(sector2, 0.36))))).mul(smoothstep(0.74, 0.68, r));
+    // Estrellas geométricas arcanas (hexagrama en exterior, rombo estelar en núcleo)
+    let starMask;
+    if (variant === 'core') {
+      const s1 = abs(cos(ang.mul(2.0))).mul(0.72);
+      const s2 = abs(sin(ang.mul(2.0))).mul(0.72);
+      const st1 = smoothstep(0.026, 0.005, abs(r.sub(float(0.48).div(max(s1, 0.40))))).mul(smoothstep(0.88, 0.74, r));
+      const st2 = smoothstep(0.026, 0.005, abs(r.sub(float(0.48).div(max(s2, 0.40))))).mul(smoothstep(0.88, 0.74, r));
+      starMask = st1.add(st2).mul(0.95);
+    } else {
+      const sector1 = abs(cos(ang.mul(1.5))).mul(0.68);
+      const sector2 = abs(sin(ang.mul(1.5))).mul(0.68);
+      const st1 = smoothstep(0.022, 0.005, abs(r.sub(float(0.46).div(max(sector1, 0.36))))).mul(smoothstep(0.73, 0.67, r));
+      const st2 = smoothstep(0.022, 0.005, abs(r.sub(float(0.46).div(max(sector2, 0.36))))).mul(smoothstep(0.73, 0.67, r));
+      starMask = st1.add(st2).mul(0.92);
+    }
 
-    // Puntos cardinales de energía
-    const dots = smoothstep(0.08, 0.02, abs(r.sub(0.59))).mul(smoothstep(0.94, 0.99, cos(ang.mul(6.0))));
+    // Nodos / joyas cardinales de energía
+    const dots = smoothstep(0.068, 0.016, abs(r.sub(0.59))).mul(smoothstep(0.92, 0.99, cos(ang.mul(6.0))));
+    const outerNodes = smoothstep(0.055, 0.012, abs(r.sub(0.90))).mul(smoothstep(0.95, 0.995, cos(ang.mul(12.0))));
+
+    // Onda rúnica expansiva sutil que barre desde el centro hacia afuera
+    const waveR = fract(time.mul(0.65));
+    const wave = smoothstep(0.09, 0.0, abs(r.sub(waveR))).mul(float(1.0).sub(waveR)).mul(0.55);
 
     const pattern = clamp(
-      outerRing.add(midRing.mul(0.85)).add(innerRing.mul(0.80)).add(glyphs).add(star1.mul(0.82)).add(star2.mul(0.82)).add(dots.mul(1.1)).add(coreGlow),
+      outerRing.add(midRing.mul(0.85)).add(innerRing.mul(0.85)).add(coreRing.mul(0.75))
+        .add(glyphs).add(starMask).add(dots.mul(1.05)).add(outerNodes.mul(0.95)).add(wave),
       0.0,
       1.35
     );
 
-    const pulse = sin(time.mul(6.0)).mul(0.08).add(0.94);
-    const deepPurple = vec3(0.48, 0.08, 1.0);
-    const brightLavender = vec3(0.92, 0.56, 1.0);
-    const col = mix(deepPurple, brightLavender, clamp(pattern.sub(0.45), 0.0, 1.0)).mul(pattern.mul(pulse).mul(1.38));
-    const alpha = clamp(pattern.mul(uOpacity).mul(smoothstep(1.0, 0.92, r)), 0.0, 1.0);
+    // Sutil halo oscuro índigo detrás del sello para que las runas brillen limpiamente incluso contra el cielo dorado
+    const backHalo = smoothstep(0.96, 0.35, r).mul(0.24);
+    const pulse = sin(time.mul(5.8)).mul(0.06).add(0.96);
+
+    const deepIndigo = vec3(0.11, 0.02, 0.24);
+    const royalViolet = vec3(0.46, 0.08, 0.96);
+    const electricMagenta = vec3(0.86, 0.42, 1.0);
+    const glowCol = mix(royalViolet, electricMagenta, clamp(pattern.sub(0.48), 0.0, 1.0)).mul(pulse.mul(1.18));
+
+    const lineMask = clamp(pattern, 0.0, 1.0);
+    const col = mix(deepIndigo, glowCol, lineMask);
+    const alpha = clamp(max(lineMask.mul(0.94), backHalo).mul(uOpacity).mul(smoothstep(1.0, 0.93, r)), 0.0, 0.96);
     return vec4(col, alpha);
   })();
   return mat;
@@ -172,12 +210,11 @@ function createRuneCircleMaterial(uOpacity) {
 
 /**
  * Sistema completo de Grimorio Arcano flotante y hechizos rúnicos morados:
- * - Libro mágico flotante junto al mapache con cubiertas de cuero/amatista, esquineros de latón,
- *   lomo rúnico y páginas de pergamino que se abren y ondean con tinta violeta brillante.
- * - Doble círculo rúnico contrarrotativo en 3D frente al jinete al conjurar.
- * - Cometas mágicos morados con estela de anillos rúnicos expansivos y explosión arcana.
- * - Rayos eléctricos morados 3D reales (cintas cruzadas HDR) entre páginas, runas y proyectil.
- * - Sistema instanciado de chispas, estrellas y motas mágicas moradas/lavanda.
+ * - Grimorio flotante junto al pecho/pata izquierda del mapache (libre de cara, lentes y orejas)
+ *   con páginas que se voltean sin atravesar jamás las cubiertas, aura esférica y anillo levitador.
+ * - Triple círculo rúnico contrarrotativo de alto contraste (con base índigo sutil anti-lavado).
+ * - Cometas mágicos morados con cono/estela luminosa, halo giratorio y rayos ramificados reales.
+ * - Iluminación violeta reactiva (PointLights compactas + glifos flotantes + explosiones rúnicas).
  */
 export class GrimoireSpellSystem {
   constructor(scene, dragonflyRoot) {
@@ -189,7 +226,7 @@ export class GrimoireSpellSystem {
     this.lastBoltSeed = 0;
     this.showcaseHold = 0;     // Para ?cast=1 en verificación visual
 
-    this.uBookGlow = uniform(0.28);
+    this.uBookGlow = uniform(0.32);
     this.uOuterRuneOpacity = uniform(0.0);
     this.uInnerRuneOpacity = uniform(0.0);
 
@@ -198,6 +235,7 @@ export class GrimoireSpellSystem {
     this._buildLightningPool();
     this._buildProjectiles();
     this._buildParticles();
+    this._buildFloatingGlyphs();
 
     this._tmpOrigin = new THREE.Vector3();
     this._tmpForward = new THREE.Vector3();
@@ -205,51 +243,57 @@ export class GrimoireSpellSystem {
     this._tmpUp = new THREE.Vector3();
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
+    this._tmpC = new THREE.Vector3();
+    this._tmpD = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
+    this._tmpSpinQ = new THREE.Quaternion();
+    this._tmpAxisZ = new THREE.Vector3(0, 0, 1);
+    this._tmpNegZ = new THREE.Vector3(0, 0, -1);
   }
 
   _buildBook() {
     this.bookAnchor = new THREE.Group();
     this.bookAnchor.name = 'arcaneGrimoire';
-    this.bookAnchor.position.set(-0.58, 0.74, -0.46);
+    // Flota junto al hombro/pecho izquierdo, claramente visible en persecución, lateral y orbital
+    this.bookAnchor.position.set(-0.66, 0.80, -0.44);
     this.dragonflyRoot.add(this.bookAnchor);
 
     this.bookBody = new THREE.Group();
     this.bookAnchor.add(this.bookBody);
 
     const coverMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0x260c42,
-      roughness: 0.48,
-      metalness: 0.14,
-      sheen: 0.72,
-      sheenColor: 0x9945ff,
-      clearcoat: 0.28
+      color: 0x220a3d,
+      roughness: 0.46,
+      metalness: 0.16,
+      sheen: 0.78,
+      sheenColor: 0xa452ff,
+      clearcoat: 0.34
     });
     const brassMat = new THREE.MeshPhysicalNodeMaterial({
-      color: 0xdca84a,
+      color: 0xe0ac4c,
       metalness: 0.94,
       roughness: 0.20,
       clearcoat: 0.45
     });
     const runeGemMat = new THREE.MeshBasicNodeMaterial({
-      color: new THREE.Color(0xc26eff).multiplyScalar(2.1)
+      color: new THREE.Color(0xc26eff).multiplyScalar(1.75)
     });
 
-    // Página mágica con diagramas rúnicos violetas que brillan intensamente al lanzar
+    // Página mágica con diagramas rúnicos violetas luminosos
     this.pageMat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.85,
+      roughness: 0.82,
       metalness: 0.0,
       side: THREE.DoubleSide
     });
     this.pageMat.colorNode = Fn(() => {
       const u = uv().x;
       const v = uv().y;
-      const parchment = mix(vec3(0.86, 0.79, 0.64), vec3(0.95, 0.90, 0.78), smoothstep(0.0, 0.2, u).mul(smoothstep(1.0, 0.8, u)));
+      const parchment = mix(vec3(0.86, 0.79, 0.65), vec3(0.95, 0.90, 0.79), smoothstep(0.0, 0.18, u).mul(smoothstep(1.0, 0.82, u)));
       const d = length(vec2(u.sub(0.5), v.sub(0.5)).mul(vec2(1.0, 1.25)));
-      const sigil = smoothstep(0.04, 0.01, abs(d.sub(0.24))).mul(0.85);
-      const lines = smoothstep(0.35, 0.85, sin(v.mul(48.0))).mul(smoothstep(0.18, 0.26, u)).mul(smoothstep(0.82, 0.74, u)).mul(0.55);
+      const sigil = smoothstep(0.04, 0.01, abs(d.sub(0.24))).mul(0.88);
+      const lines = smoothstep(0.35, 0.85, sin(v.mul(48.0))).mul(smoothstep(0.18, 0.26, u)).mul(smoothstep(0.82, 0.74, u)).mul(0.58);
       const ink = clamp(sigil.add(lines), 0.0, 1.0);
-      return mix(parchment, vec3(0.52, 0.12, 0.92), ink.mul(0.75));
+      return mix(parchment, vec3(0.42, 0.08, 0.86), ink.mul(0.82));
     })();
     this.pageMat.emissiveNode = Fn(() => {
       const u = uv().x;
@@ -258,20 +302,20 @@ export class GrimoireSpellSystem {
       const sigil = smoothstep(0.042, 0.008, abs(d.sub(0.24)));
       const innerDot = smoothstep(0.09, 0.02, d);
       const lines = smoothstep(0.45, 0.90, sin(v.mul(48.0))).mul(smoothstep(0.18, 0.26, u)).mul(smoothstep(0.82, 0.74, u)).mul(0.55);
-      const glow = clamp(sigil.add(innerDot.mul(0.9)).add(lines), 0.0, 1.2);
-      return vec3(0.76, 0.28, 1.0).mul(glow.mul(this.uBookGlow.mul(2.4)));
+      const glow = clamp(sigil.add(innerDot.mul(0.85)).add(lines), 0.0, 1.10);
+      return vec3(0.58, 0.14, 1.0).mul(glow.mul(this.uBookGlow.mul(1.18)));
     })();
 
-    // Lomo ornamentado de latón con runa morada
+    // Lomo ornamentado de cuero/latón con gema amatista
     const spine = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.048, 0.36), coverMat);
     spine.castShadow = true;
     this.bookBody.add(spine);
-    const spineGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), runeGemMat);
-    spineGem.position.set(0, -0.026, 0);
-    spineGem.scale.set(0.85, 0.65, 1.6);
+    const spineGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), runeGemMat);
+    spineGem.position.set(0, -0.028, 0);
+    spineGem.scale.set(0.85, 0.65, 1.65);
     this.bookBody.add(spineGem);
 
-    // Cubierta izquierda y derecha articuladas con esquineros dorados y bloques de pergamino
+    // Cubiertas articuladas izquierda y derecha con esquineros de latón y gemas exteriores
     this.leftCoverPivot = new THREE.Group();
     this.leftCoverPivot.position.set(-0.026, 0, 0);
     this.bookBody.add(this.leftCoverPivot);
@@ -286,35 +330,32 @@ export class GrimoireSpellSystem {
       cover.castShadow = true;
       pivot.add(cover);
 
-      // Esquineros de latón
       for (const cz of [-0.165, 0.165]) {
         const corner = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.030, 0.048), brassMat);
         corner.position.set(dir * 0.23, 0, cz);
         pivot.add(corner);
       }
 
-      // Gema amatista en la tapa exterior
-      const outerGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), runeGemMat);
+      const outerGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.034, 0), runeGemMat);
       outerGem.scale.set(1.0, 0.45, 1.35);
-      outerGem.position.set(dir * 0.125, -0.018, 0);
+      outerGem.position.set(dir * 0.125, -0.019, 0);
       pivot.add(outerGem);
 
-      // Bloque grueso de páginas crema + hoja rúnica iluminada superior
-      const pages = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.042, 0.33), this.pageMat);
-      pages.position.set(dir * 0.115, 0.028, 0);
+      const pages = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.040, 0.33), this.pageMat);
+      pages.position.set(dir * 0.115, 0.027, 0);
       pivot.add(pages);
     };
 
     buildWingSide(this.leftCoverPivot, -1);
     buildWingSide(this.rightCoverPivot, 1);
 
-    // 2 hojas mágicas que aletean al abrir/lanzar hechizos
-    const flapGeo = new THREE.PlaneGeometry(0.22, 0.32, 6, 1);
-    flapGeo.translate(0.11, 0, 0);
+    // 2 hojas mágicas que giran limpiamente POR ENCIMA del lomo sin atravesar jamás las cubiertas
+    const flapGeo = new THREE.PlaneGeometry(0.20, 0.30, 6, 1);
+    flapGeo.translate(0.10, 0, 0);
     this.flutterPages = [];
     for (let i = 0; i < 2; i++) {
       const piv = new THREE.Group();
-      piv.position.set(0, 0.052 + i * 0.004, 0);
+      piv.position.set(0, 0.056 + i * 0.004, 0);
       const mesh = new THREE.Mesh(flapGeo, this.pageMat);
       mesh.rotation.x = -Math.PI / 2;
       piv.add(mesh);
@@ -322,8 +363,8 @@ export class GrimoireSpellSystem {
       this.flutterPages.push(piv);
     }
 
-    // Mini aura morada suave alrededor del grimorio
-    const auraGeo = new THREE.PlaneGeometry(0.75, 0.75);
+    // Aura esférica suave orientada siempre a la cámara alrededor del grimorio
+    const auraGeo = new THREE.PlaneGeometry(0.95, 0.95);
     const auraMat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -332,47 +373,79 @@ export class GrimoireSpellSystem {
     });
     auraMat.colorNode = Fn(() => {
       const d = length(uv().sub(0.5).mul(2.0));
-      const g = pow(smoothstep(1.0, 0.0, d), 2.8);
-      return vec4(vec3(0.58, 0.14, 1.0).mul(1.1), g.mul(this.uBookGlow.mul(0.32)));
+      const g = pow(smoothstep(1.0, 0.0, d), 2.5);
+      return vec4(vec3(0.52, 0.12, 1.0).mul(1.15), g.mul(this.uBookGlow.mul(0.26)));
     })();
     this.bookAura = new THREE.Mesh(auraGeo, auraMat);
-    this.bookAura.rotation.x = -Math.PI / 2;
-    this.bookAura.position.y = 0.06;
-    this.bookBody.add(this.bookAura);
+    this.bookAura.position.set(0, 0.08, 0);
+    this.bookAnchor.add(this.bookAura);
+
+    // Pequeño anillo rúnico levitador debajo del grimorio
+    this.uBookRingOpacity = uniform(0.45);
+    this.bookHoverRing = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.76, 0.76),
+      createRuneCircleMaterial(this.uBookRingOpacity, 'core')
+    );
+    this.bookHoverRing.rotation.x = -Math.PI / 2;
+    this.bookHoverRing.position.set(0, -0.18, 0);
+    this.bookAnchor.add(this.bookHoverRing);
+
+    // Luz real violeta compacta del grimorio
+    this.bookLight = new THREE.PointLight(0xb25cff, 1.2, 3.8, 1.8);
+    this.bookLight.position.set(0.08, 0.28, -0.05);
+    this.bookAnchor.add(this.bookLight);
   }
 
   _buildCastingCircles() {
     this.circleGroup = new THREE.Group();
-    this.circleGroup.position.set(-0.08, 1.02, -2.18);
+    // Alineado frente al pecho del mapache y delante del hocico para no tapar los ojos
+    this.circleGroup.position.set(-0.14, 0.92, -2.28);
     this.dragonflyRoot.add(this.circleGroup);
 
     this.outerRuneCircle = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.75, 2.75),
-      createRuneCircleMaterial(this.uOuterRuneOpacity)
+      new THREE.PlaneGeometry(2.85, 2.85),
+      createRuneCircleMaterial(this.uOuterRuneOpacity, 'outer')
     );
     this.circleGroup.add(this.outerRuneCircle);
 
     this.innerRuneCircle = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.65, 1.65),
-      createRuneCircleMaterial(this.uInnerRuneOpacity)
+      new THREE.PlaneGeometry(1.72, 1.72),
+      createRuneCircleMaterial(this.uInnerRuneOpacity, 'inner')
     );
-    this.innerRuneCircle.position.z = -0.22;
+    this.innerRuneCircle.position.z = -0.24;
     this.circleGroup.add(this.innerRuneCircle);
 
     this.coreRuneCircle = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.95, 0.95),
-      createRuneCircleMaterial(this.uInnerRuneOpacity)
+      new THREE.PlaneGeometry(0.98, 0.98),
+      createRuneCircleMaterial(this.uInnerRuneOpacity, 'core')
     );
-    this.coreRuneCircle.position.z = -0.4;
+    this.coreRuneCircle.position.z = -0.44;
     this.circleGroup.add(this.coreRuneCircle);
 
-    // Luces reales violetas: iluminan mapache, capa y libélula al lanzar
-    this.circleLight = new THREE.PointLight(0x9a4dff, 0, 9, 1.6);
-    this.circleLight.position.set(0, 0, -0.6);
+    // Cono sutil de luz mágica proyectado hacia adelante desde el círculo rúnico
+    const beamGeo = new THREE.CylinderGeometry(0.38, 1.22, 3.2, 16, 1, true);
+    beamGeo.rotateX(Math.PI / 2);
+    beamGeo.translate(0, 0, -1.65);
+    const beamMat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+    beamMat.colorNode = Fn(() => {
+      const v = uv().y;
+      const fade = smoothstep(0.0, 0.35, v).mul(smoothstep(1.0, 0.12, v));
+      const streaks = sin(uv().x.mul(37.699).add(time.mul(3.2))).mul(0.28).add(0.72);
+      const col = mix(vec3(0.42, 0.06, 0.96), vec3(0.78, 0.34, 1.0), v);
+      return vec4(col.mul(0.65), fade.mul(streaks).mul(this.uOuterRuneOpacity).mul(0.22));
+    })();
+    this.castBeam = new THREE.Mesh(beamGeo, beamMat);
+    this.circleGroup.add(this.castBeam);
+
+    // Luz real violeta compacta desde el sello rúnico hacia el mapache y la libélula
+    this.circleLight = new THREE.PointLight(0x9138ff, 0, 7.2, 1.7);
+    this.circleLight.position.set(0, 0.05, 0.45);
     this.circleGroup.add(this.circleLight);
-    this.bookLight = new THREE.PointLight(0xc084ff, 0, 4, 1.8);
-    this.bookLight.position.set(0, 0.35, 0);
-    this.bookAnchor.add(this.bookLight);
   }
 
   _buildLightningPool() {
@@ -383,25 +456,33 @@ export class GrimoireSpellSystem {
       blending: THREE.AdditiveBlending
     });
     this.lightningMat.colorNode = Fn(() => {
+      const u = uv().x;
       const across = abs(uv().y.sub(0.5)).mul(2.0);
-      const core = pow(smoothstep(1.0, 0.0, across), 2.8);
-      const hotWhite = smoothstep(0.66, 1.0, core);
-      const col = mix(vec3(0.56, 0.10, 1.0), vec3(1.0, 0.80, 1.0), hotWhite).mul(2.0);
-      return vec4(col, core);
+      const core = pow(smoothstep(1.0, 0.0, across), 2.5);
+      const hotCore = smoothstep(0.68, 1.0, core);
+      const pulse = sin(u.mul(18.0).sub(time.mul(24.0))).mul(0.14).add(0.92);
+      const col = mix(vec3(0.48, 0.06, 1.0), vec3(0.96, 0.72, 1.0), hotCore).mul(1.55 * 1.0).mul(pulse);
+      return vec4(col, core.mul(0.92));
     })();
 
-    // 4 rayos locales en el conjuro (grimorio -> círculo rúnico -> arco frontal)
+    // 4 rayos principales + 2 ramificaciones en el conjuro (páginas -> círculo rúnico)
     this.castBolts = [];
     for (let i = 0; i < 4; i++) {
       const bolt = createLightningBoltMesh(8, this.lightningMat);
       this.dragonflyRoot.add(bolt.mesh);
       this.castBolts.push(bolt);
     }
+    this.castForks = [];
+    for (let i = 0; i < 2; i++) {
+      const fork = createLightningBoltMesh(5, this.lightningMat);
+      this.dragonflyRoot.add(fork.mesh);
+      this.castForks.push(fork);
+    }
 
-    // 6 rayos en espacio mundial para proyectiles en vuelo y explosiones arcanas
+    // 8 rayos mundiales (cometas + ramificaciones)
     this.worldBolts = [];
-    for (let i = 0; i < 6; i++) {
-      const bolt = createLightningBoltMesh(10, this.lightningMat);
+    for (let i = 0; i < 8; i++) {
+      const bolt = createLightningBoltMesh(9, this.lightningMat);
       this.scene.add(bolt.mesh);
       this.worldBolts.push(bolt);
     }
@@ -413,30 +494,48 @@ export class GrimoireSpellSystem {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending
+      blending: THREE.NormalBlending
     });
     this.ringMat.colorNode = Fn(() => {
       const d = length(uv().sub(0.5).mul(2.0));
-      const band = smoothstep(0.14, 0.02, abs(d.sub(0.76)));
-      const inner = smoothstep(0.06, 0.01, abs(d.sub(0.52))).mul(0.7);
-      const col = mix(vec3(0.58, 0.12, 1.0), vec3(1.0, 0.78, 1.0), band);
-      return vec4(col.mul(1.9), clamp(band.add(inner), 0.0, 1.0));
+      const band = smoothstep(0.14, 0.02, abs(d.sub(0.74)));
+      const inner = smoothstep(0.06, 0.01, abs(d.sub(0.48))).mul(0.78);
+      const m = clamp(band.add(inner), 0.0, 1.0);
+      const col = mix(vec3(0.46, 0.08, 0.98), vec3(0.96, 0.72, 1.0), band);
+      return vec4(col.mul(1.22), m.mul(0.92));
     })();
 
     const coreMat = new THREE.MeshBasicNodeMaterial({
-      color: new THREE.Color(0xe6beff).multiplyScalar(2.1)
+      color: new THREE.Color(0xdfb0ff).multiplyScalar(1.65)
     });
     const auraMat = new THREE.MeshBasicNodeMaterial({
-      color: new THREE.Color(0x8820ff).multiplyScalar(1.5),
+      color: new THREE.Color(0x7418f0).multiplyScalar(1.25),
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.48,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     });
 
+    // Cono luminoso de estela para el cometa arcano
+    const tailGeo = new THREE.ConeGeometry(0.44, 5.2, 10, 1, true);
+    tailGeo.rotateX(Math.PI / 2);
+    tailGeo.translate(0, 0, -2.6);
+    const tailMat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+    tailMat.colorNode = Fn(() => {
+      const v = uv().y;
+      const fade = pow(smoothstep(0.0, 1.0, v), 1.6);
+      const col = mix(vec3(0.42, 0.05, 0.92), vec3(0.92, 0.56, 1.0), fade);
+      return vec4(col.mul(1.18), fade.mul(0.58));
+    })();
+
     const coreGeo = new THREE.SphereGeometry(0.28, 12, 10);
-    const auraGeo = new THREE.SphereGeometry(0.56, 14, 12);
-    const haloGeo = new THREE.PlaneGeometry(2.1, 2.1);
+    const auraGeo = new THREE.SphereGeometry(0.62, 14, 12);
+    const haloGeo = new THREE.PlaneGeometry(2.2, 2.2);
 
     for (let i = 0; i < 5; i++) {
       const g = new THREE.Group();
@@ -444,13 +543,15 @@ export class GrimoireSpellSystem {
       const core = new THREE.Mesh(coreGeo, coreMat);
       const aura = new THREE.Mesh(auraGeo, auraMat);
       const halo = new THREE.Mesh(haloGeo, this.ringMat);
-      g.add(core, aura, halo);
+      const tail = new THREE.Mesh(tailGeo, tailMat);
+      g.add(core, aura, halo, tail);
       this.scene.add(g);
 
       this.projectiles.push({
         active: false,
         group: g,
         halo,
+        tail,
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         age: 0,
@@ -466,7 +567,7 @@ export class GrimoireSpellSystem {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending
+        blending: THREE.NormalBlending
       });
       const uFade = uniform(0.0);
       mat.colorNode = Fn(() => {
@@ -474,10 +575,10 @@ export class GrimoireSpellSystem {
         const r = length(p);
         const ang = atan(p.y, p.x);
         const ring = smoothstep(0.10, 0.015, abs(r.sub(0.76)));
-        const ticks = smoothstep(0.35, 0.85, sin(ang.mul(16.0))).mul(smoothstep(0.18, 0.02, abs(r.sub(0.64))));
-        const m = clamp(ring.add(ticks.mul(0.8)), 0.0, 1.0);
-        const col = mix(vec3(0.54, 0.10, 1.0), vec3(0.95, 0.72, 1.0), ring);
-        return vec4(col.mul(1.65), m.mul(uFade));
+        const ticks = smoothstep(0.35, 0.85, sin(ang.mul(16.0))).mul(smoothstep(0.16, 0.02, abs(r.sub(0.63))));
+        const m = clamp(ring.add(ticks.mul(0.85)), 0.0, 1.0);
+        const col = mix(vec3(0.45, 0.07, 0.96), vec3(0.94, 0.68, 1.0), ring);
+        return vec4(col.mul(1.22), m.mul(uFade));
       })();
       const mesh = new THREE.Mesh(srGeo, mat);
       mesh.visible = false;
@@ -488,12 +589,12 @@ export class GrimoireSpellSystem {
   }
 
   _buildParticles() {
-    this.maxParticles = 96;
+    this.maxParticles = 112;
     this.pCursor = 0;
     this.pPool = [];
     this.pDummy = new THREE.Object3D();
 
-    const geo = new THREE.PlaneGeometry(0.15, 0.15);
+    const geo = new THREE.PlaneGeometry(0.16, 0.16);
     const mat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -502,13 +603,13 @@ export class GrimoireSpellSystem {
     });
     mat.colorNode = Fn(() => {
       const p = uv().sub(0.5).mul(2.0);
-      // Chispa estelar fina de 4 puntas estilizada (nítida y mágica, nunca cuadrada)
-      const crossStar = pow(smoothstep(0.36, 0.0, abs(p.x)).mul(smoothstep(1.0, 0.0, abs(p.y)))
-        .add(smoothstep(0.36, 0.0, abs(p.y)).mul(smoothstep(1.0, 0.0, abs(p.x)))), 1.4);
-      const pinCore = pow(smoothstep(0.55, 0.0, length(p)), 2.8);
-      const m = clamp(crossStar.mul(0.75).add(pinCore), 0.0, 1.0);
-      const col = mix(vec3(0.58, 0.10, 1.0), vec3(1.0, 0.84, 1.0), pinCore);
-      return vec4(col.mul(1.85), m.mul(0.90));
+      // Chispa estelar fina de 4 puntas estilizada
+      const crossStar = pow(smoothstep(0.34, 0.0, abs(p.x)).mul(smoothstep(1.0, 0.0, abs(p.y)))
+        .add(smoothstep(0.34, 0.0, abs(p.y)).mul(smoothstep(1.0, 0.0, abs(p.x)))), 1.4);
+      const pinCore = pow(smoothstep(0.55, 0.0, length(p)), 2.6);
+      const m = clamp(crossStar.mul(0.76).add(pinCore), 0.0, 1.0);
+      const col = mix(vec3(0.50, 0.08, 1.0), vec3(1.0, 0.80, 1.0), pinCore);
+      return vec4(col.mul(1.38), m.mul(0.90));
     })();
 
     this.particleMesh = new THREE.InstancedMesh(geo, mat, this.maxParticles);
@@ -521,6 +622,31 @@ export class GrimoireSpellSystem {
     }
     this.particleMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.particleMesh);
+  }
+
+  _buildFloatingGlyphs() {
+    // 6 pequeños sellos rúnicos que orbitan y flotan sobre las páginas abiertas del grimorio
+    this.glyphs = [];
+    const gGeo = new THREE.PlaneGeometry(0.11, 0.11);
+    const gMat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending
+    });
+    gMat.colorNode = Fn(() => {
+      const p = uv().sub(0.5).mul(2.0);
+      const d = abs(p.x).add(abs(p.y));
+      const diamond = smoothstep(0.14, 0.02, abs(d.sub(0.68)));
+      const bar = smoothstep(0.14, 0.02, abs(p.x)).mul(smoothstep(0.72, 0.0, abs(p.y)));
+      const m = clamp(diamond.add(bar.mul(0.85)), 0.0, 1.0);
+      return vec4(vec3(0.72, 0.28, 1.0).mul(1.32), m.mul(this.uBookGlow.mul(0.95)));
+    })();
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(gGeo, gMat);
+      this.bookAnchor.add(m);
+      this.glyphs.push({ mesh: m, phase: (i / 6) * Math.PI * 2 });
+    }
   }
 
   _spawnParticle(pos, vel, scale, maxAge) {
@@ -545,7 +671,7 @@ export class GrimoireSpellSystem {
     sr.endScale = endScale;
     sr.age = 0;
     sr.maxAge = maxAge;
-    sr.uFade.value = 0.95;
+    sr.uFade.value = 0.92;
   }
 
   /**
@@ -565,7 +691,7 @@ export class GrimoireSpellSystem {
     this.circleGroup.getWorldPosition(this._tmpOrigin);
 
     // Anillo rúnico de lanzamiento que queda flotando y expandiéndose en el cielo
-    this._spawnShockRing(this._tmpOrigin, this._tmpQuat, 1.3, 5.2, 0.85);
+    this._spawnShockRing(this._tmpOrigin, this._tmpQuat, 1.35, 5.4, 0.85);
 
     // Activar un proyectil mágico morado veloz
     const proj = this.projectiles.find((p) => !p.active) || this.projectiles[0];
@@ -573,17 +699,18 @@ export class GrimoireSpellSystem {
     proj.group.visible = true;
     proj.pos.copy(this._tmpOrigin);
     proj.vel.copy(this._tmpForward).multiplyScalar(Math.max(48, flightState.speed + 42));
+    proj.tail.quaternion.setFromUnitVectors(this._tmpAxisZ, this._tmpForward);
     proj.age = 0;
     proj.maxAge = 2.1;
 
     // Ráfaga radial de chispas rúnicas moradas/lavanda desde el sello mágico
-    for (let i = 0; i < 22; i++) {
-      const a = (i / 22) * Math.PI * 2 + Math.random() * 0.25;
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2 + Math.random() * 0.25;
       const spd = 2.8 + Math.random() * 5.2;
       this._tmpA.copy(this._tmpRight).multiplyScalar(Math.cos(a) * spd)
         .addScaledVector(this._tmpUp, Math.sin(a) * spd)
         .addScaledVector(this._tmpForward, 4.0 + Math.random() * 12.0);
-      this._spawnParticle(this._tmpOrigin, this._tmpA, 0.8 + Math.random() * 1.15, 0.65 + Math.random() * 0.55);
+      this._spawnParticle(this._tmpOrigin, this._tmpA, 0.85 + Math.random() * 1.15, 0.65 + Math.random() * 0.55);
     }
 
     if (audio && audio.triggerSpellCast) audio.triggerSpellCast(elapsed);
@@ -612,83 +739,124 @@ export class GrimoireSpellSystem {
     }
 
     // --- 1. ANIMACIÓN DEL GRIMORIO FLOTANTE ---
-    const bob = Math.sin(elapsed * 2.4) * 0.075;
-    const driftX = -0.58 - this.castEnergy * 0.06 + Math.sin(elapsed * 1.7) * 0.035;
-    const driftY = 0.74 + bob * 0.8 + this.castEnergy * 0.08;
-    const driftZ = -0.46 - this.castEnergy * 0.18;
+    const bob = Math.sin(elapsed * 2.4) * 0.065;
+    const driftX = -0.66 - this.castEnergy * 0.06 + Math.sin(elapsed * 1.7) * 0.03;
+    const driftY = 0.80 + bob * 0.75 + this.castEnergy * 0.10;
+    const driftZ = -0.44 - this.castEnergy * 0.18;
     this.bookAnchor.position.set(driftX, driftY, driftZ);
 
-    // Se inclina hacia el mapache y se abre de par en par al lanzar
-    this.bookBody.rotation.x = THREE.MathUtils.lerp(0.46, 0.72, this.castEnergy);
-    this.bookBody.rotation.y = THREE.MathUtils.lerp(0.55, 0.16, this.castEnergy);
-    this.bookBody.rotation.z = Math.sin(elapsed * 1.9) * 0.05;
+    // Orientado cómodamente hacia el mapache y ligeramente abierto al frente
+    this.bookBody.rotation.x = THREE.MathUtils.lerp(0.46, 0.64, this.castEnergy);
+    this.bookBody.rotation.y = THREE.MathUtils.lerp(0.44, 0.22, this.castEnergy);
+    this.bookBody.rotation.z = Math.sin(elapsed * 1.9) * 0.04;
 
-    const openAngle = THREE.MathUtils.lerp(0.48, 0.14, this.castEnergy) + Math.sin(elapsed * 3.0) * 0.04;
+    const openAngle = THREE.MathUtils.lerp(0.46, 0.18, this.castEnergy) + Math.sin(elapsed * 2.8) * 0.035;
     this.leftCoverPivot.rotation.z = -openAngle;
     this.rightCoverPivot.rotation.z = openAngle;
 
+    // Las hojas mágicas giran SIEMPRE por encima del lomo entre [openAngle + 0.12, PI - openAngle - 0.12] (cero clipping)
+    const minPageAng = openAngle + 0.14;
+    const maxPageAng = Math.PI - openAngle - 0.14;
     for (let i = 0; i < this.flutterPages.length; i++) {
-      const f = Math.sin(elapsed * (3.5 + this.castEnergy * 9.0) + i * 2.1);
-      this.flutterPages[i].rotation.z = f * (0.28 + this.castEnergy * 0.92);
+      const wave = Math.sin(elapsed * (2.6 + this.castEnergy * 5.2) + i * Math.PI * 0.85) * 0.5 + 0.5;
+      this.flutterPages[i].rotation.z = THREE.MathUtils.lerp(minPageAng, maxPageAng, wave);
     }
 
-    this.uBookGlow.value = 0.30 + this.castEnergy * 1.15 + Math.sin(elapsed * 5.0) * 0.06;
+    this.uBookGlow.value = 0.34 + this.castEnergy * 1.05 + Math.sin(elapsed * 5.0) * 0.05;
+    this.uBookRingOpacity.value = 0.38 + this.castEnergy * 0.58;
+    this.bookHoverRing.rotation.z = -elapsed * (1.2 + this.castEnergy * 2.6);
+    this.bookAura.quaternion.copy(camera.quaternion);
+    if (this.bookAnchor.parent) {
+      // Convertir el quaternion mundial de cámara al espacio local del libro
+      this.bookAnchor.getWorldQuaternion(this._tmpQuat);
+      this.bookAura.quaternion.premultiply(this._tmpQuat.invert());
+    }
 
-    // --- 2. CÍRCULOS RÚNICOS CONTRARROTATIVOS ---
-    const cScale = 0.45 + this.castEnergy * 0.65;
+    // Glifos orbitando suavemente sobre las páginas abiertas
+    for (let i = 0; i < this.glyphs.length; i++) {
+      const gl = this.glyphs[i];
+      const ang = gl.phase + elapsed * (1.4 + this.castEnergy * 2.2);
+      const rad = 0.24 + this.castEnergy * 0.10;
+      const lift = ((elapsed * (0.45 + this.castEnergy * 0.4) + i * 0.22) % 0.62) + 0.06;
+      gl.mesh.position.set(Math.cos(ang) * rad, lift, Math.sin(ang) * rad);
+      gl.mesh.quaternion.copy(this.bookAura.quaternion);
+      const s = Math.sin(Math.min(1, lift / 0.68) * Math.PI) * (0.75 + this.castEnergy * 0.45);
+      gl.mesh.scale.setScalar(Math.max(0.01, s));
+    }
+
+    // --- 2. CÍRCULOS RÚNICOS CONTRARROTATIVOS + LUCES REALES ---
+    const cScale = 0.45 + this.castEnergy * 0.62;
     this.circleGroup.scale.setScalar(cScale);
-    this.outerRuneCircle.rotation.z = elapsed * 1.15;
-    this.innerRuneCircle.rotation.z = -elapsed * 1.95;
-    this.coreRuneCircle.rotation.z = elapsed * 3.1;
-    const flick = 0.85 + Math.sin(elapsed * 41.0) * 0.1 + Math.sin(elapsed * 17.0) * 0.08;
-    this.circleLight.intensity = this.castEnergy * 38 * flick;
-    this.bookLight.intensity = 1.2 + this.castEnergy * 9 * flick;
+    this.outerRuneCircle.rotation.z = elapsed * 1.05;
+    this.innerRuneCircle.rotation.z = -elapsed * 1.85;
+    this.coreRuneCircle.rotation.z = elapsed * 2.9;
+    this.castBeam.visible = this.castEnergy > 0.06;
+    const flick = 0.88 + Math.sin(elapsed * 37.0) * 0.08 + Math.sin(elapsed * 16.0) * 0.06;
+    this.circleLight.intensity = this.castEnergy * 15.0 * flick;
+    this.bookLight.intensity = 1.1 + this.castEnergy * 5.2 * flick;
     this.uOuterRuneOpacity.value = Math.min(1, this.castEnergy * 1.25);
     this.uInnerRuneOpacity.value = Math.min(1, this.castEnergy * 1.45);
     this.circleGroup.visible = this.castEnergy > 0.02;
 
-    // --- 3. RAYOS ELÉCTRICOS MORADOS ENTRE GRIMORIO Y RUNAS ---
+    // --- 3. RAYOS ELÉCTRICOS RAMIFICADOS (PÁGINAS ABIERTAS -> CÍRCULO RÚNICO) ---
     const showCastBolts = this.castEnergy > 0.12;
     this.lastBoltSeed = Math.floor(elapsed * 18.0) * 0.17;
     if (showCastBolts) {
       const bOrigin = this.bookAnchor.position;
       for (let i = 0; i < this.castBolts.length; i++) {
-        const ang = elapsed * 2.4 + (i / this.castBolts.length) * Math.PI * 2;
-        const rad = (i % 2 === 0 ? 1.28 : 0.78) * cScale;
-        this._tmpA.set(bOrigin.x, bOrigin.y + 0.08, bOrigin.z - 0.05);
+        const ang = elapsed * 2.2 + (i / this.castBolts.length) * Math.PI * 2;
+        const rad = (i % 2 === 0 ? 1.22 : 0.78) * cScale;
+        const sideOffset = (i % 2 === 0 ? -0.11 : 0.11);
+        this._tmpA.set(bOrigin.x + sideOffset, bOrigin.y + 0.09, bOrigin.z - 0.10);
         this._tmpB.set(
           this.circleGroup.position.x + Math.cos(ang) * rad,
           this.circleGroup.position.y + Math.sin(ang) * rad,
-          this.circleGroup.position.z - (i % 2 === 0 ? 0.0 : 0.18)
+          this.circleGroup.position.z - (i % 2 === 0 ? 0.02 : 0.22)
         );
-        updateLightningBolt(this.castBolts[i], this._tmpA, this._tmpB, 0.24, 0.032 * this.castEnergy, this.lastBoltSeed + i * 2.3);
+        const wantFork = i < this.castForks.length;
+        const ok = updateLightningBolt(
+          this.castBolts[i],
+          this._tmpA,
+          this._tmpB,
+          0.22,
+          0.036 * this.castEnergy,
+          this.lastBoltSeed + i * 2.3,
+          wantFork ? this._tmpC : null,
+          wantFork ? this._tmpD : null
+        );
+        if (wantFork) {
+          if (ok) updateLightningBolt(this.castForks[i], this._tmpC, this._tmpD, 0.14, 0.020 * this.castEnergy, this.lastBoltSeed + 7.1 + i * 3.1);
+          else this.castForks[i].mesh.visible = false;
+        }
       }
     } else {
       for (const b of this.castBolts) b.mesh.visible = false;
+      for (const f of this.castForks) f.mesh.visible = false;
     }
 
     // --- 4. MOTAS AMBIENTALES DEL GRIMORIO ---
-    if (Math.random() < (0.28 + this.castEnergy * 0.65)) {
+    if (Math.random() < (0.30 + this.castEnergy * 0.65)) {
       this.bookAnchor.getWorldPosition(this._tmpOrigin);
-      this._tmpA.set((Math.random() - 0.5) * 0.35, 0.4 + Math.random() * 0.8, (Math.random() - 0.5) * 0.35);
-      this._tmpOrigin.x += (Math.random() - 0.5) * 0.45;
+      this._tmpA.set((Math.random() - 0.5) * 0.32, 0.4 + Math.random() * 0.75, (Math.random() - 0.5) * 0.32);
+      this._tmpOrigin.x += (Math.random() - 0.5) * 0.42;
       this._tmpOrigin.y += 0.08;
-      this._tmpOrigin.z += (Math.random() - 0.5) * 0.45;
+      this._tmpOrigin.z += (Math.random() - 0.5) * 0.42;
       this._spawnParticle(this._tmpOrigin, this._tmpA, 0.45 + Math.random() * 0.55, 0.75 + Math.random() * 0.5);
     }
 
-    // --- 5. PROYECTILES ARCANOS EN VUELO + ESTELA DE RAYOS Y ANILLOS ---
+    // --- 5. PROYECTILES ARCANOS EN VUELO + ESTELA Y RAYOS RAMIFICADOS ---
     for (const b of this.worldBolts) b.mesh.visible = false;
     let wBoltIdx = 0;
+    const camQuat = camera.quaternion;
 
     for (let i = 0; i < this.projectiles.length; i++) {
       const pr = this.projectiles[i];
       if (!pr.active) continue;
       pr.age += safeDt;
       if (pr.age >= pr.maxAge) {
-        // Explosión mágica morada al final del alcance
-        this._spawnShockRing(pr.pos, camera.quaternion, 1.0, 9.5, 0.95);
-        for (let k = 0; k < 24; k++) {
+        this._spawnShockRing(pr.pos, camQuat, 1.0, 9.8, 0.95);
+        this._spawnShockRing(pr.pos, camQuat, 0.5, 6.2, 0.70);
+        for (let k = 0; k < 26; k++) {
           const theta = Math.random() * Math.PI * 2;
           const phi = Math.acos(2 * Math.random() - 1);
           const sp = 5.0 + Math.random() * 9.0;
@@ -707,23 +875,39 @@ export class GrimoireSpellSystem {
       pr.group.position.copy(pr.pos);
       const pulse = 1.0 + Math.sin(elapsed * 26.0 + i) * 0.14;
       pr.group.scale.setScalar(pulse);
-      pr.halo.quaternion.copy(camera.quaternion);
-      pr.halo.rotation.z = elapsed * 4.5;
+      // Billboard correcto con giro Z usando quaternion (sin pisar la orientación de cámara)
+      this._tmpSpinQ.setFromAxisAngle(this._tmpAxisZ, elapsed * 4.5 + i);
+      pr.halo.quaternion.copy(camQuat).multiply(this._tmpSpinQ);
 
-      // Estela densa de chispas violeta
-      if (Math.random() < 0.85) {
+      if (Math.random() < 0.88) {
         this._tmpA.set((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2);
         this._spawnParticle(pr.pos, this._tmpA, 0.85 + Math.random() * 0.95, 0.5 + Math.random() * 0.35);
       }
 
-      // Rayo eléctrico morado conectando la estela del hechizo hacia el cometa
-      if (wBoltIdx < this.worldBolts.length) {
-        this._tmpA.set(prevPosX - pr.vel.x * 0.14, prevPosY - pr.vel.y * 0.14, prevPosZ - pr.vel.z * 0.14);
-        updateLightningBolt(this.worldBolts[wBoltIdx++], this._tmpA, pr.pos, 0.65, 0.085, this.lastBoltSeed + i * 3.1);
+      if (wBoltIdx < this.worldBolts.length && pr.age > 0.04) {
+        const backSec = Math.min(Math.max(0, pr.age - safeDt), 0.10);
+        this._tmpA.set(prevPosX - pr.vel.x * backSec, prevPosY - pr.vel.y * backSec, prevPosZ - pr.vel.z * backSec);
+        const ok = updateLightningBolt(
+          this.worldBolts[wBoltIdx++],
+          this._tmpA,
+          pr.pos,
+          0.46,
+          0.072,
+          this.lastBoltSeed + i * 3.1,
+          this._tmpC,
+          this._tmpD
+        );
+        if (ok && wBoltIdx < this.worldBolts.length) {
+          updateLightningBolt(this.worldBolts[wBoltIdx++], this._tmpC, this._tmpD, 0.28, 0.036, this.lastBoltSeed + i * 5.7);
+        }
       }
-      if (wBoltIdx < this.worldBolts.length) {
-        this._tmpA.copy(pr.pos).add(new THREE.Vector3(Math.sin(elapsed * 9 + i) * 2.2, Math.cos(elapsed * 11 + i) * 2.0, Math.sin(elapsed * 7 - i) * 2.2));
-        updateLightningBolt(this.worldBolts[wBoltIdx++], pr.pos, this._tmpA, 0.42, 0.055, this.lastBoltSeed + i * 5.7);
+      if (wBoltIdx < this.worldBolts.length && pr.age > 0.08) {
+        this._tmpA.set(
+          pr.pos.x + Math.sin(elapsed * 9 + i) * 1.65,
+          pr.pos.y + Math.cos(elapsed * 11 + i) * 1.55,
+          pr.pos.z + Math.sin(elapsed * 7 - i) * 1.65
+        );
+        updateLightningBolt(this.worldBolts[wBoltIdx++], pr.pos, this._tmpA, 0.36, 0.044, this.lastBoltSeed + i * 8.3);
       }
     }
 
@@ -740,11 +924,10 @@ export class GrimoireSpellSystem {
       const f = sr.age / sr.maxAge;
       const eased = 1.0 - Math.pow(1.0 - f, 3.0);
       sr.mesh.scale.setScalar(THREE.MathUtils.lerp(sr.startScale, sr.endScale, eased));
-      sr.uFade.value = (1.0 - f) * 0.92;
+      sr.uFade.value = (1.0 - f) * 0.90;
     }
 
     // --- 7. ACTUALIZAR PARTÍCULAS MÁGICAS INSTANCIADAS ---
-    const camQuat = camera.quaternion;
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.pPool[i];
       if (!p.active) {

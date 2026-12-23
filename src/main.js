@@ -186,19 +186,19 @@ async function bootstrap() {
         // Emisor de alto contraste: disco solar + claros brillantes entre nubes (núcleos densos proyectan sombra)
         const cSample = scenePassColor.sample(clampedUV).rgb;
         const cLum = dot(cSample, vec3(0.2126, 0.7152, 0.0722));
-        const sunProx = exp(length(clampedUV.sub(uSunScreenUV)).mul(-3.2));
-        const brightGap = smoothstep(0.62, 1.38, cLum);
-        const emitter = brightGap.mul(0.42).add(sunProx.mul(1.45).mul(brightGap.mul(0.70).add(0.30)));
+        const sunProx = exp(length(clampedUV.sub(uSunScreenUV)).mul(-3.5));
+        const brightGap = smoothstep(0.72, 1.48, cLum);
+        const emitter = brightGap.mul(0.36).add(sunProx.mul(1.38).mul(brightGap.mul(0.74).add(0.26)));
 
         const weight = skyUnoccluded.mul(beamTrans).mul(emitter).mul(inBounds).mul(illumDecay);
-        rayAccum.addAssign(mix(uSunRayColor, cSample, 0.22).mul(weight));
-        illumDecay.mulAssign(0.936);
+        rayAccum.addAssign(mix(uSunRayColor, cSample, 0.20).mul(weight));
+        illumDecay.mulAssign(0.930);
       });
 
-      const radialEnv = exp(distToSun.mul(-0.95)).mul(0.82).add(0.18);
-      const rawShaft = rayAccum.div(24.0).mul(uSunRayIntensity).mul(radialEnv).mul(1.75);
+      const radialEnv = exp(distToSun.mul(-1.05)).mul(0.84).add(0.16);
+      const rawShaft = rayAccum.div(24.0).mul(uSunRayIntensity).mul(radialEnv).mul(1.48);
       // Compresión suave de altas luces para haces cinematográficos intensos sin quemar la imagen
-      volRays.assign(rawShaft.div(rawShaft.mul(0.55).add(1.0)));
+      volRays.assign(rawShaft.div(rawShaft.mul(0.62).add(1.0)));
     });
     base.rgb.addAssign(volRays);
 
@@ -460,6 +460,7 @@ async function bootstrap() {
       }
     }
     grimoire.update(dt, elapsed, flightState, camera, audio);
+    raccoon.setMagicGlow(grimoire.castEnergy);
     uCastPulse.value = THREE.MathUtils.lerp(uCastPulse.value, grimoire.castEnergy, Math.min(1, dt * 10));
 
     particles.update(dt, elapsed, flightState.position, flightState.quaternion, flightState, cloudSampleOut.immersion, camera);

@@ -57,15 +57,16 @@ function buildCliffGeometry(radius, depth, seed) {
     const angle = Math.atan2(z, x);
 
     const contour = cliffTopContour(angle, seed);
-    // Terrazas rocosas escalonadas con aspecto de piedra caliza tallada por el viento
-    const strataWave = Math.sin(t * 22.0 + seed * 0.7) * 0.065 + Math.sin(t * 10.0 - seed * 0.5) * 0.095;
-    const terraced = Math.floor(t * 5.0 + Math.sin(angle * 3.0 + seed) * 0.35) * 0.025;
-    const buttress = Math.pow(Math.max(0, Math.cos(angle * 4.0 + seed * 1.3)), 2.2) * (0.20 * (1.0 - t * 0.6));
-    const crag = Math.sin(angle * 11.0 + t * 15.0 + seed * 2.1) * (0.04 + 0.05 * Math.min(1, t * 3.0));
-    const lipFlare = Math.exp(-Math.pow((t - 0.09) / 0.075, 2)) * 0.16;
+    // Terrazas rocosas escalonadas (se funden suavemente a 0 en el borde superior t=0 para evitar aristas atravesando el césped)
+    const rimBlend = Math.min(1, t * 4.5);
+    const strataWave = (Math.sin(t * 22.0 + seed * 0.7) * 0.06 + Math.sin(t * 10.0 - seed * 0.5) * 0.085) * rimBlend;
+    const terraced = Math.floor(t * 5.0 + Math.sin(angle * 3.0 + seed) * 0.35) * 0.022 * rimBlend;
+    const buttress = Math.pow(Math.max(0, Math.cos(angle * 4.0 + seed * 1.3)), 2.2) * (0.18 * (1.0 - t * 0.6)) * rimBlend;
+    const crag = Math.sin(angle * 11.0 + t * 15.0 + seed * 2.1) * (0.04 + 0.05 * Math.min(1, t * 3.0)) * rimBlend;
+    const lipFlare = Math.exp(-Math.pow((t - 0.14) / 0.075, 2)) * 0.05 * rimBlend;
 
     // Silueta con hombros anchos y base dramática afilada
-    const taper = 1.0 - Math.pow(t, 1.34) * 0.34;
+    const taper = t < 0.06 ? 0.92 : (1.0 - Math.pow(t, 1.32) * 0.34);
     const radialScale = Math.max(
       0.16,
       (contour + strataWave * (1.0 - t * 0.4) + terraced + buttress + crag + lipFlare) * taper
@@ -74,7 +75,7 @@ function buildCliffGeometry(radius, depth, seed) {
     z *= radialScale;
 
     if (y > -0.25) {
-      y += Math.sin(x * 0.18 + seed) * Math.cos(z * 0.18 - seed) * 0.55;
+      y += Math.sin(x * 0.18 + seed) * Math.cos(z * 0.18 - seed) * 0.28;
     } else if (t > 0.88) {
       y -= (0.8 + pseudoRand(seed + i * 0.7) * 2.6) * 2.2;
     }
@@ -85,32 +86,46 @@ function buildCliffGeometry(radius, depth, seed) {
 }
 
 /**
+ * Calcula la altura exacta de la pradera en coordenadas locales (x, z) para asentar
+ * árboles, rocas, flores, ruinas, cristales y poza sobre la superficie real sin enterrarlos.
+ */
+function grassSurfaceY(radius, x, z, seed) {
+  const capR = radius * 1.12;
+  const distFrac = Math.min(1, Math.hypot(x, z) / capR);
+  const sphereY = Math.sqrt(Math.max(0, 1.0 - distFrac * distFrac)) * capR * 0.16;
+  const mound = Math.exp(-Math.pow(distFrac / 0.56, 2)) * 0.85;
+  const micro = Math.sin(x * 0.16 + seed) * Math.cos(z * 0.16 - seed) * 0.32;
+  return sphereY + mound + micro;
+}
+
+/**
  * Construye una cúpula de césped multicapa sellada exactamente al contorno del acantilado
- * con borde grueso redondeado y mechones de hierba que caen sobre la piedra.
+ * con borde grueso redondeado que abraza la piedra sin dejar salir puntas angulosas.
  */
 function buildGrassCapGeometry(radius, seed) {
-  const geo = new THREE.SphereGeometry(radius * 1.072, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  const capR = radius * 1.12;
+  const geo = new THREE.SphereGeometry(capR, 36, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
     let y = pos.getY(i);
     let z = pos.getZ(i);
     const angle = Math.atan2(z, x);
-    const distFrac = Math.min(1, Math.hypot(x, z) / (radius * 1.072));
+    const distFrac = Math.min(1, Math.hypot(x, z) / capR);
     const contour = cliffTopContour(angle, seed);
 
-    const radialMatch = THREE.MathUtils.lerp(1.0, contour, Math.pow(distFrac, 0.85));
+    const radialMatch = THREE.MathUtils.lerp(1.0, contour, Math.pow(distFrac, 0.78));
     x *= radialMatch;
     z *= radialMatch;
-    y *= 0.25;
+    y *= 0.16;
 
-    const rimWave = Math.sin(angle * 8.0 + seed) * 0.65 + Math.cos(angle * 5.0 - seed * 1.4) * 0.45;
-    if (distFrac > 0.66) {
-      const overhang = (distFrac - 0.66) / 0.34;
-      y -= overhang * (2.35 + Math.max(0, rimWave) * 1.45);
+    const rimWave = Math.sin(angle * 7.0 + seed) * 0.42 + Math.cos(angle * 4.0 - seed * 1.4) * 0.32;
+    if (distFrac > 0.68) {
+      const overhang = (distFrac - 0.68) / 0.32;
+      y -= Math.pow(overhang, 1.25) * (3.2 + Math.max(0, rimWave) * 1.15);
     } else {
-      const mound = Math.exp(-Math.pow(distFrac / 0.56, 2)) * 0.92;
-      y += mound + Math.sin(x * 0.16 + seed) * Math.cos(z * 0.16 - seed) * 0.45;
+      const mound = Math.exp(-Math.pow(distFrac / 0.56, 2)) * 0.85;
+      y += mound + Math.sin(x * 0.16 + seed) * Math.cos(z * 0.16 - seed) * 0.32;
     }
     pos.setXYZ(i, x, y, z);
   }
@@ -422,9 +437,10 @@ export class FloatingIslandsSystem {
     cap.receiveShadow = true;
     root.add(cap);
 
-    // Basamento/escalones de piedra antigua bajo el arco o cristal
-    const dais = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 1.25, 10), this.carvedStoneMat);
-    dais.position.set(0, 1.95, 0);
+    // Basamento/escalones de piedra antigua sobre la cima real de la pradera
+    const centerY = grassSurfaceY(radius, 0, 0, seed);
+    const dais = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 1.35, 10), this.carvedStoneMat);
+    dais.position.set(0, centerY + 0.35, 0);
     root.add(dais);
 
     // Peñascos musgosos y arbustos florales sobre la pradera
@@ -433,31 +449,35 @@ export class FloatingIslandsSystem {
       const bd = radius * (0.32 + pseudoRand(seed + b * 5.2) * 0.42);
       const bx = Math.cos(ba) * bd;
       const bz = Math.sin(ba) * bd;
+      const by = grassSurfaceY(radius, bx, bz, seed);
       const br = 1.2 + pseudoRand(seed + b * 2.9) * 1.5;
 
       if (b % 2 === 0) {
         const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(br, 1), this.rockMat);
         boulder.scale.set(1.3, 0.58, 0.95);
-        boulder.position.set(bx, 1.35, bz);
+        boulder.position.set(bx, by + br * 0.16, bz);
         boulder.rotation.y = ba;
         root.add(boulder);
       } else {
         const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(br * 0.95, 1), this.foliageEmeraldMat);
         shrub.scale.set(1.25, 0.72, 1.15);
-        shrub.position.set(bx, 1.55, bz);
+        shrub.position.set(bx, by + br * 0.32, bz);
         root.add(shrub);
       }
     }
 
     // Ramilletes sutiles de flores doradas y lavanda
-    for (let f = 0; f < 10; f++) {
-      const fa = seed * 1.3 + f * 0.62;
+    for (let f = 0; f < 12; f++) {
+      const fa = seed * 1.3 + f * 0.54;
       const fd = radius * (0.28 + pseudoRand(seed + f * 3.1) * 0.46);
+      const fx = Math.cos(fa) * fd;
+      const fz = Math.sin(fa) * fd;
+      const fy = grassSurfaceY(radius, fx, fz, seed);
       const flower = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.32, 0),
+        new THREE.OctahedronGeometry(0.38, 0),
         f % 2 === 0 ? this.flowerGoldMat : this.flowerVioletMat
       );
-      flower.position.set(Math.cos(fa) * fd, 1.65, Math.sin(fa) * fd);
+      flower.position.set(fx, fy + 0.25, fz);
       root.add(flower);
     }
 
@@ -468,39 +488,49 @@ export class FloatingIslandsSystem {
       const dist = radius * (0.34 + pseudoRand(seed + t * 2.1) * 0.34);
       const tx = Math.cos(ang) * dist;
       const tz = Math.sin(ang) * dist;
+      const ty = grassSurfaceY(radius, tx, tz, seed);
       const h = 8.4 + pseudoRand(seed + t * 3.3) * 4.8;
 
       const tree = t === treeCount - 1
         ? this._buildPineTree(h * 1.08)
         : this._buildStylizedTree(seed + t * 4.7, h, t === 0 ? treePalette : this.foliageEmeraldMat);
-      tree.position.set(tx, 1.25, tz);
+      tree.position.set(tx, ty - 0.35, tz);
       root.add(tree);
     }
 
-    // Raíces retorcidas y lianas frondosas colgando desde el borde de la isla
+    // Raíces retorcidas y lianas frondosas ancladas firmemente bajo el borde rocoso
     for (let v = 0; v < 8; v++) {
       const a = (v / 8) * Math.PI * 2 + seed * 0.5;
       const contour = cliffTopContour(a, seed);
-      const vx = Math.cos(a) * radius * contour * 0.94;
-      const vz = Math.sin(a) * radius * contour * 0.94;
-      const vLen = 6.5 + pseudoRand(seed + v * 4.2) * 10.5;
+      const vx = Math.cos(a) * radius * contour * 0.78;
+      const vz = Math.sin(a) * radius * contour * 0.78;
+      const vLen = 5.5 + pseudoRand(seed + v * 4.2) * 8.5;
 
+      const midX = vx * 0.90 + Math.sin(v * 2.1) * 0.55;
+      const midZ = vz * 0.90 + Math.cos(v * 1.7) * 0.55;
       const vineCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(vx, 0.2, vz),
-        new THREE.Vector3(vx * 0.95 + Math.sin(v) * 0.8, -vLen * 0.52, vz * 0.95),
-        new THREE.Vector3(vx * 0.90, -vLen, vz * 0.90)
+        new THREE.Vector3(vx, 0.35, vz),
+        new THREE.Vector3(midX, -vLen * 0.48, midZ),
+        new THREE.Vector3(vx * 0.80, -vLen, vz * 0.80)
       ]);
       root.add(new THREE.Mesh(
-        new THREE.TubeGeometry(vineCurve, 7, v % 3 === 0 ? 0.26 : 0.14, 5, false),
+        new THREE.TubeGeometry(vineCurve, 7, v % 3 === 0 ? 0.24 : 0.14, 5, false),
         v % 3 === 0 ? this.barkMat : this.foliageEmeraldMat
       ));
+      // Racimos de hojas que cuelgan naturalmente en la liana
+      if (v % 2 === 0) {
+        const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 0), this.foliageEmeraldMat);
+        tuft.scale.set(1.1, 0.75, 1.1);
+        tuft.position.set(midX, -vLen * 0.48, midZ);
+        root.add(tuft);
+      }
     }
 
     // Monumento central: Arco antiguo tallado con faroles o cristal levitante dentro de un anillo rúnico
     const floatingProps = [];
     if (hasArch) {
       const archGroup = new THREE.Group();
-      archGroup.position.set(0, 2.5, 0);
+      archGroup.position.set(0, centerY + 0.85, 0);
       archGroup.rotation.y = seed;
       const arch = new THREE.Mesh(new THREE.TorusGeometry(4.8, 0.84, 8, 22, Math.PI), this.carvedStoneMat);
       archGroup.add(arch);
@@ -521,48 +551,62 @@ export class FloatingIslandsSystem {
         const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, sh, 6), this.carvedStoneMat);
         const px = Math.cos(sa) * 7.2;
         const pz = Math.sin(sa) * 7.2;
-        pillar.position.set(px, 1.2 + sh * 0.44, pz);
+        const py = grassSurfaceY(radius, px, pz, seed);
+        pillar.position.set(px, py + sh * 0.42, pz);
         root.add(pillar);
 
         if (st < 2) {
-          const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.58, 0), this.lanternMat);
-          lantern.position.set(px, 1.85 + sh * 0.88, pz);
+          const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), this.lanternMat);
+          lantern.position.set(px, py + sh + 1.05, pz);
           root.add(lantern);
           floatingProps.push({ mesh: lantern, baseY: lantern.position.y, speed: 2.2, amp: 0.22, spin: 0.7 });
         }
       }
     } else {
-      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(2.65, 0), this.crystalMat);
-      shard.scale.set(0.72, 2.65, 0.72);
-      shard.position.set(0, 7.6, 0);
-      root.add(shard);
-      floatingProps.push({ mesh: shard, baseY: 7.6, speed: 1.4, amp: 0.55, spin: 0.55 });
+      const shardGeo = new THREE.CylinderGeometry(0.05, 1.85, 5.4, 6);
+      const shardTop = new THREE.Mesh(shardGeo, this.crystalMat);
+      const shardBot = new THREE.Mesh(shardGeo, this.crystalMat);
+      shardBot.rotation.x = Math.PI;
+      shardBot.scale.set(0.95, 0.52, 0.95);
+      shardBot.position.y = -3.35;
+      const shardGroup = new THREE.Group();
+      shardGroup.add(shardTop, shardBot);
+      const shardBaseY = centerY + 6.4;
+      shardGroup.position.set(0, shardBaseY, 0);
+      root.add(shardGroup);
+      floatingProps.push({ mesh: shardGroup, baseY: shardBaseY, speed: 1.4, amp: 0.55, spin: 0.55 });
 
-      const haloRing = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.30, 7, 24), this.carvedStoneMat);
-      haloRing.position.set(0, 7.2, 0);
-      haloRing.rotation.x = Math.PI * 0.42;
+      const haloRing = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.28, 7, 24), this.carvedStoneMat);
+      const haloBaseY = centerY + 5.2;
+      haloRing.position.set(0, haloBaseY, 0);
+      haloRing.rotation.x = Math.PI * 0.40;
       root.add(haloRing);
-      floatingProps.push({ mesh: haloRing, baseY: 7.2, speed: 1.1, amp: 0.32, spin: -0.35 });
+      floatingProps.push({ mesh: haloRing, baseY: haloBaseY, speed: 1.1, amp: 0.30, spin: -0.35 });
 
-      for (let sc = 0; sc < 2; sc++) {
-        const mini = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), this.crystalMat);
-        mini.scale.set(0.60, 2.05, 0.60);
-        mini.position.set((sc === 0 ? 1 : -1) * 2.8, 4.2, sc * 1.1 - 0.5);
-        mini.rotation.z = sc === 0 ? -0.26 : 0.24;
+      for (let sc = 0; sc < 3; sc++) {
+        const ang = (sc / 3) * Math.PI * 2 + seed;
+        const sx = Math.cos(ang) * 3.4;
+        const sz = Math.sin(ang) * 3.4;
+        const mini = new THREE.Mesh(new THREE.OctahedronGeometry(1.10, 0), this.crystalMat);
+        mini.scale.set(0.56, 1.85, 0.56);
+        mini.position.set(sx, grassSurfaceY(radius, sx, sz, seed) + 1.9, sz);
+        mini.rotation.z = Math.cos(ang) * -0.25;
         root.add(mini);
       }
     }
 
-    // Poza de manantial esculpida + cascada curva con espuma y bruma en ambos extremos
+    // Poza de manantial esculpida + cascada curva con espuma y bruma cruzada 3D en ambos extremos
     if (hasWaterfall) {
+      const poolZ = radius * 0.66;
+      const poolY = grassSurfaceY(radius, 0, poolZ, seed);
       const poolRim = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.55, 7, 18), this.carvedStoneMat);
       poolRim.rotation.x = Math.PI / 2;
-      poolRim.position.set(0, 1.38, radius * 0.70);
+      poolRim.position.set(0, poolY + 0.15, poolZ);
       root.add(poolRim);
 
       const pool = new THREE.Mesh(new THREE.CircleGeometry(4.1, 18), this.waterfallMat);
       pool.rotation.x = -Math.PI / 2;
-      pool.position.set(0, 1.45, radius * 0.70);
+      pool.position.set(0, poolY + 0.24, poolZ);
       root.add(pool);
 
       const fallGeo = new THREE.PlaneGeometry(5.2, depth * 1.18, 4, 12);
@@ -574,31 +618,44 @@ export class FloatingIslandsSystem {
       }
       fallGeo.computeVertexNormals();
       const fall = new THREE.Mesh(fallGeo, this.waterfallMat);
-      fall.position.set(0, -depth * 0.50, radius * 0.92);
+      fall.position.set(0, -depth * 0.50, radius * 0.94);
       root.add(fall);
 
-      const lipMist = new THREE.Mesh(new THREE.PlaneGeometry(10.0, 6.8), this.mistSprayMat);
-      lipMist.position.set(0, 0.5, radius * 1.04);
-      root.add(lipMist);
-
-      const baseMist = new THREE.Mesh(new THREE.PlaneGeometry(16.5, 10.5), this.mistSprayMat);
-      baseMist.position.set(0, -depth * 0.95, radius * 0.96);
-      root.add(baseMist);
+      const addCrossedMist = (w, h, yPos, zPos) => {
+        const m1 = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.mistSprayMat);
+        m1.position.set(0, yPos, zPos);
+        const m2 = m1.clone();
+        m2.rotation.y = Math.PI * 0.5;
+        root.add(m1, m2);
+      };
+      addCrossedMist(10.5, 7.0, 0.4, radius * 1.04);
+      addCrossedMist(17.0, 10.5, -depth * 0.96, radius * 0.96);
     }
 
-    // Rocas satélite orbitando suavemente con musgo
+    // Mini-islotes esculpidos con punta inferior orbitando suavemente (en lugar de esferas)
     const satellites = [];
     const satCount = 3 + (idx % 2);
     for (let s = 0; s < satCount; s++) {
-      const satR = 1.6 + pseudoRand(seed + s * 6.1) * 2.2;
-      const satMesh = new THREE.Mesh(new THREE.DodecahedronGeometry(satR, 1), this.rockMat);
-      satMesh.scale.set(1.12, 0.78, 0.92);
-      const orbitR = radius * (1.22 + s * 0.24);
-      const orbitY = -4.5 - s * 4.2;
+      const satR = 1.9 + pseudoRand(seed + s * 6.1) * 1.8;
+      const satH = satR * (1.8 + pseudoRand(seed + s * 2.7) * 0.8);
+      const satGeo = new THREE.CylinderGeometry(satR, satR * 0.14, satH, 7, 3);
+      const sp = satGeo.attributes.position;
+      for (let vi = 0; vi < sp.count; vi++) {
+        const vx = sp.getX(vi);
+        const vy = sp.getY(vi);
+        const vz = sp.getZ(vi);
+        const ang = Math.atan2(vz, vx);
+        const bump = 1.0 + Math.sin(ang * 3.0 + seed + s) * 0.20 + Math.cos(vy * 0.9 + s) * 0.12;
+        sp.setXYZ(vi, vx * bump, vy, vz * bump);
+      }
+      satGeo.computeVertexNormals();
+      const satMesh = new THREE.Mesh(satGeo, this.rockMat);
+      const orbitR = radius * (1.28 + s * 0.22);
+      const orbitY = -4.0 - s * 4.0;
       const orbitPhase = (s / satCount) * Math.PI * 2 + seed;
       satMesh.position.set(Math.cos(orbitPhase) * orbitR, orbitY, Math.sin(orbitPhase) * orbitR);
       root.add(satMesh);
-      satellites.push({ mesh: satMesh, orbitR, orbitY, orbitPhase, speed: 0.14 + s * 0.04 });
+      satellites.push({ mesh: satMesh, orbitR, orbitY, orbitPhase, speed: 0.13 + s * 0.035 });
     }
 
     return {

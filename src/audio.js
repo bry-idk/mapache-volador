@@ -196,40 +196,54 @@ export class SkyAudio {
     this.lastSpellTime = elapsed;
     const now = this.ctx.currentTime;
 
-    // 1. Destello cristalino morado (acorde ascendente brillante)
-    const freqs = [587.33, 880.0, 1174.66]; // D5 + A5 + D6
+    // 1. Pulso grave arcano (peso mágico al abrir el círculo rúnico)
+    const subOsc = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(165, now);
+    subOsc.frequency.exponentialRampToValueAtTime(64, now + 0.34);
+    subGain.gain.setValueAtTime(0.0, now);
+    subGain.gain.linearRampToValueAtTime(0.12, now + 0.015);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    subOsc.connect(subGain);
+    subGain.connect(this.master);
+    subOsc.start(now);
+    subOsc.stop(now + 0.42);
+
+    // 2. Arpegio cristalino morado (resonancia rúnica ascendente)
+    const freqs = [587.33, 739.99, 880.0, 1174.66]; // D5 + F#5 + A5 + D6
     for (let i = 0; i < freqs.length; i++) {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = i === 2 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(freqs[i] * 0.92, now + i * 0.03);
-      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 1.15, now + 0.14 + i * 0.03);
-      gain.gain.setValueAtTime(0.0, now + i * 0.03);
-      gain.gain.linearRampToValueAtTime(0.06, now + i * 0.03 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72 + i * 0.08);
+      osc.type = i >= 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i] * 0.94, now + i * 0.028);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 1.12, now + 0.16 + i * 0.028);
+      gain.gain.setValueAtTime(0.0, now + i * 0.028);
+      gain.gain.linearRampToValueAtTime(0.052, now + i * 0.028 + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.78 + i * 0.09);
       osc.connect(gain);
       gain.connect(this.master);
-      osc.start(now + i * 0.03);
-      osc.stop(now + 0.95);
+      osc.start(now + i * 0.028);
+      osc.stop(now + 1.05);
     }
 
-    // 2. Chisporroteo eléctrico filtrado
+    // 3. Chisporroteo eléctrico filtrado en dos capas
     if (this.noiseBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.Q.value = 3.2;
-      filter.frequency.setValueAtTime(1600, now);
-      filter.frequency.exponentialRampToValueAtTime(420, now + 0.36);
+      filter.Q.value = 3.6;
+      filter.frequency.setValueAtTime(2100, now);
+      filter.frequency.exponentialRampToValueAtTime(480, now + 0.40);
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      gain.gain.setValueAtTime(0.26, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
       src.connect(filter);
       filter.connect(gain);
       gain.connect(this.master);
       src.start(now);
-      src.stop(now + 0.42);
+      src.stop(now + 0.46);
     }
   }
 
