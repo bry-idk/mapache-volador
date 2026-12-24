@@ -833,8 +833,7 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     if (!attached) resetToAnchors(dragonflyRoot);
     const safeDt = Math.min(dt, 0.033);
 
-    dragonflyRoot.updateMatrixWorld(true);
-    mantleGroup.updateMatrixWorld(true);
+    // dragonflyRoot.matrixWorld y mantleGroup.matrixWorld ya vienen actualizados por raccoon.update()
     tmpInvRoot.copy(dragonflyRoot.matrixWorld).invert();
 
     const relSpeed = Math.max(10, flightState.speed);

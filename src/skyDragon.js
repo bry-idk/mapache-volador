@@ -665,6 +665,20 @@ export class SkyDragonSystem {
     }
     this.wakeMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(this.wakeMesh);
+
+    const animNodes = new Set([
+      this.root,
+      this.jawPivot,
+      ...this.neckSegments,
+      ...this.tailSegments,
+      ...this.wings.flatMap((w) => [w.shoulder, w.outerPivot])
+    ]);
+    this.root.traverse((obj) => {
+      if (obj.isMesh && !animNodes.has(obj)) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+    });
   }
 
   _spawnWake(worldPos) {
@@ -813,11 +827,13 @@ export class SkyDragonSystem {
     }
 
     const camQuat = camera.quaternion;
+    let anyWake = false;
     for (let i = 0; i < this.wakeCount; i++) {
       const p = this.wakePool[i];
       if (p.age >= p.maxAge) {
         this.wakeDummy.scale.setScalar(0);
       } else {
+        anyWake = true;
         p.age += safeDt;
         const f = p.age / p.maxAge;
         p.pos.addScaledVector(p.vel, safeDt);
@@ -826,10 +842,16 @@ export class SkyDragonSystem {
         this.wakeDummy.quaternion.copy(camQuat);
         this.wakeDummy.scale.setScalar(p.scale * env);
       }
-      this.wakeDummy.updateMatrix();
-      this.wakeMesh.setMatrixAt(i, this.wakeDummy.matrix);
+      if (anyWake || this._hadWake) {
+        this.wakeDummy.updateMatrix();
+        this.wakeMesh.setMatrixAt(i, this.wakeDummy.matrix);
+      }
     }
-    this.wakeMesh.instanceMatrix.needsUpdate = true;
+    if (anyWake || this._hadWake) {
+      this.wakeMesh.instanceMatrix.needsUpdate = true;
+      this._hadWake = anyWake;
+    }
+    this.wakeMesh.visible = anyWake;
   }
 }
 

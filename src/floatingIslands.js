@@ -155,7 +155,27 @@ export class FloatingIslandsSystem {
     this.uWaterTint = uniform(new THREE.Color(preset.cloudLit));
 
     this._buildSharedMaterials();
+    this._buildSharedGeometries();
     this._spawnIslands();
+  }
+
+  _buildSharedGeometries() {
+    this._geoIco1 = new THREE.IcosahedronGeometry(1, 1);
+    this._geoIco0 = new THREE.IcosahedronGeometry(1, 0);
+    this._geoDodeca1 = new THREE.DodecahedronGeometry(1, 1);
+    this._geoOcta0 = new THREE.OctahedronGeometry(1, 0);
+    this._geoCyl6 = new THREE.CylinderGeometry(1, 1, 1, 6);
+    this._geoCyl7 = new THREE.CylinderGeometry(1, 1, 1, 7);
+    this._geoCone7 = new THREE.ConeGeometry(1, 1, 7);
+    this._geoPlane1 = new THREE.PlaneGeometry(1, 1);
+    this._geoBox1 = new THREE.BoxGeometry(1, 1, 1);
+    this._geoPoolRim = new THREE.TorusGeometry(4.2, 0.55, 7, 18);
+    this._geoPoolDisc = new THREE.CircleGeometry(4.1, 18);
+    this._geoArch = new THREE.TorusGeometry(4.8, 0.84, 8, 22, Math.PI);
+    this._geoHaloRing = new THREE.TorusGeometry(4.2, 0.28, 7, 24);
+    this._geoDais = new THREE.CylinderGeometry(4.8, 5.8, 1.35, 10);
+    this._geoTrunkFlare = new THREE.CylinderGeometry(0.65, 1.25, 2.0, 7);
+    this._geoShardHex = new THREE.CylinderGeometry(0.05, 1.85, 5.4, 6);
   }
 
   _buildSharedMaterials() {
@@ -327,7 +347,7 @@ export class FloatingIslandsSystem {
     const trunkTop = new THREE.Vector3(leanX * 1.4, h, leanZ * 1.4);
 
     // Tronco esculpido con base ensanchada (raíces de apoyo) y curvatura natural
-    const baseFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.25, 2.0, 7), this.barkMat);
+    const baseFlare = new THREE.Mesh(this._geoTrunkFlare, this.barkMat);
     baseFlare.position.y = 0.7;
     g.add(baseFlare);
 
@@ -355,8 +375,9 @@ export class FloatingIslandsSystem {
       ]);
       g.add(new THREE.Mesh(new THREE.TubeGeometry(bCurve, 6, 0.28, 6, false), this.barkMat));
 
-      const subPuff = new THREE.Mesh(new THREE.IcosahedronGeometry(2.35 + (br % 2) * 0.55, 1), crownMat);
-      subPuff.scale.set(1.28, 0.62, 1.15);
+      const subR = 2.35 + (br % 2) * 0.55;
+      const subPuff = new THREE.Mesh(this._geoIco1, crownMat);
+      subPuff.scale.set(subR * 1.28, subR * 0.62, subR * 1.15);
       subPuff.position.copy(endPt).add(new THREE.Vector3(0, 0.85, 0));
       subPuff.rotation.y = bAng;
       g.add(subPuff);
@@ -371,8 +392,8 @@ export class FloatingIslandsSystem {
     ];
     for (let p = 0; p < canopyTiers.length; p++) {
       const [ox, oy, oz, rad, sy] = canopyTiers[p];
-      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(rad, 1), crownMat);
-      puff.scale.set(1.28, sy, 1.18);
+      const puff = new THREE.Mesh(this._geoIco1, crownMat);
+      puff.scale.set(rad * 1.28, rad * sy, rad * 1.18);
       puff.position.set(trunkTop.x + ox, trunkTop.y + oy, trunkTop.z + oz);
       puff.rotation.y = seed + p * 1.4;
       g.add(puff);
@@ -382,7 +403,8 @@ export class FloatingIslandsSystem {
 
   _buildPineTree(h) {
     const g = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.56, h * 0.48, 6), this.barkMat);
+    const trunk = new THREE.Mesh(this._geoCyl6, this.barkMat);
+    trunk.scale.set(0.42, h * 0.48, 0.42);
     trunk.position.y = h * 0.24;
     g.add(trunk);
 
@@ -391,7 +413,8 @@ export class FloatingIslandsSystem {
       const f = i / (tiers - 1);
       const rad = THREE.MathUtils.lerp(3.2, 1.05, f);
       const ch = THREE.MathUtils.lerp(3.6, 2.3, f);
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(rad, ch, 7), this.foliagePineMat);
+      const cone = new THREE.Mesh(this._geoCone7, this.foliagePineMat);
+      cone.scale.set(rad, ch, rad);
       cone.position.y = h * 0.28 + i * (h * 0.145);
       cone.rotation.y = i * 0.45;
       g.add(cone);
@@ -419,9 +442,10 @@ export class FloatingIslandsSystem {
     for (let c = 0; c < cragCount; c++) {
       const ca = (c / cragCount) * Math.PI * 2 + seed * 0.8;
       const cr = radius * (0.20 + pseudoRand(seed + c * 3.7) * 0.12);
-      const cragGeo = new THREE.ConeGeometry(cr, depth * (0.42 + pseudoRand(seed + c) * 0.18), 7);
-      cragGeo.rotateX(Math.PI);
-      const crag = new THREE.Mesh(cragGeo, this.rockMat);
+      const ch = depth * (0.42 + pseudoRand(seed + c) * 0.18);
+      const crag = new THREE.Mesh(this._geoCone7, this.rockMat);
+      crag.scale.set(cr, ch, cr);
+      crag.rotation.x = Math.PI;
       crag.position.set(
         Math.cos(ca) * radius * (0.28 + pseudoRand(seed + c * 1.9) * 0.14),
         -depth * (0.36 + (c % 2) * 0.08),
@@ -439,7 +463,7 @@ export class FloatingIslandsSystem {
 
     // Basamento/escalones de piedra antigua sobre la cima real de la pradera
     const centerY = grassSurfaceY(radius, 0, 0, seed);
-    const dais = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 1.35, 10), this.carvedStoneMat);
+    const dais = new THREE.Mesh(this._geoDais, this.carvedStoneMat);
     dais.position.set(0, centerY + 0.35, 0);
     root.add(dais);
 
@@ -453,33 +477,39 @@ export class FloatingIslandsSystem {
       const br = 1.2 + pseudoRand(seed + b * 2.9) * 1.5;
 
       if (b % 2 === 0) {
-        const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(br, 1), this.rockMat);
-        boulder.scale.set(1.3, 0.58, 0.95);
+        const boulder = new THREE.Mesh(this._geoDodeca1, this.rockMat);
+        boulder.scale.set(br * 1.3, br * 0.58, br * 0.95);
         boulder.position.set(bx, by + br * 0.16, bz);
         boulder.rotation.y = ba;
         root.add(boulder);
       } else {
-        const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(br * 0.95, 1), this.foliageEmeraldMat);
-        shrub.scale.set(1.25, 0.72, 1.15);
+        const shrub = new THREE.Mesh(this._geoIco1, this.foliageEmeraldMat);
+        shrub.scale.set(br * 0.95 * 1.25, br * 0.95 * 0.72, br * 0.95 * 1.15);
         shrub.position.set(bx, by + br * 0.32, bz);
         root.add(shrub);
       }
     }
 
-    // Ramilletes sutiles de flores doradas y lavanda
+    // Ramilletes sutiles de flores doradas y lavanda instanciadas (12 mallas -> 2 InstancedMesh por isla)
+    const flowerDummy = new THREE.Object3D();
+    const goldFlowers = new THREE.InstancedMesh(this._geoOcta0, this.flowerGoldMat, 6);
+    const violetFlowers = new THREE.InstancedMesh(this._geoOcta0, this.flowerVioletMat, 6);
+    let gi = 0, vi = 0;
     for (let f = 0; f < 12; f++) {
       const fa = seed * 1.3 + f * 0.54;
       const fd = radius * (0.28 + pseudoRand(seed + f * 3.1) * 0.46);
       const fx = Math.cos(fa) * fd;
       const fz = Math.sin(fa) * fd;
       const fy = grassSurfaceY(radius, fx, fz, seed);
-      const flower = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.38, 0),
-        f % 2 === 0 ? this.flowerGoldMat : this.flowerVioletMat
-      );
-      flower.position.set(fx, fy + 0.25, fz);
-      root.add(flower);
+      flowerDummy.position.set(fx, fy + 0.25, fz);
+      flowerDummy.scale.setScalar(0.38);
+      flowerDummy.updateMatrix();
+      if (f % 2 === 0) goldFlowers.setMatrixAt(gi++, flowerDummy.matrix);
+      else violetFlowers.setMatrixAt(vi++, flowerDummy.matrix);
     }
+    goldFlowers.instanceMatrix.needsUpdate = true;
+    violetFlowers.instanceMatrix.needsUpdate = true;
+    root.add(goldFlowers, violetFlowers);
 
     // Árboles estilizados variados: copas estratificadas + cipreses/pinos
     const treeCount = 3 + (idx % 2);
@@ -519,8 +549,8 @@ export class FloatingIslandsSystem {
       ));
       // Racimos de hojas que cuelgan naturalmente en la liana
       if (v % 2 === 0) {
-        const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 0), this.foliageEmeraldMat);
-        tuft.scale.set(1.1, 0.75, 1.1);
+        const tuft = new THREE.Mesh(this._geoIco0, this.foliageEmeraldMat);
+        tuft.scale.set(0.95 * 1.1, 0.95 * 0.75, 0.95 * 1.1);
         tuft.position.set(midX, -vLen * 0.48, midZ);
         root.add(tuft);
       }
@@ -528,17 +558,19 @@ export class FloatingIslandsSystem {
 
     // Monumento central: Arco antiguo tallado con faroles o cristal levitante dentro de un anillo rúnico
     const floatingProps = [];
+    const dynamicSet = new Set([root]);
     if (hasArch) {
       const archGroup = new THREE.Group();
       archGroup.position.set(0, centerY + 0.85, 0);
       archGroup.rotation.y = seed;
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(4.8, 0.84, 8, 22, Math.PI), this.carvedStoneMat);
-      archGroup.add(arch);
-      const keystone = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.0, 1.9), this.carvedStoneMat);
+      archGroup.add(new THREE.Mesh(this._geoArch, this.carvedStoneMat));
+      const keystone = new THREE.Mesh(this._geoBox1, this.carvedStoneMat);
+      keystone.scale.set(1.6, 2.0, 1.9);
       keystone.position.set(0, 4.9, 0);
       archGroup.add(keystone);
       for (const side of [-1, 1]) {
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.2, 2.1), this.carvedStoneMat);
+        const plinth = new THREE.Mesh(this._geoBox1, this.carvedStoneMat);
+        plinth.scale.set(2.1, 1.2, 2.1);
         plinth.position.set(side * 4.8, 0.2, 0);
         archGroup.add(plinth);
       }
@@ -548,7 +580,8 @@ export class FloatingIslandsSystem {
       for (let st = 0; st < 3; st++) {
         const sa = seed + st * 2.1 + 0.6;
         const sh = 2.8 + pseudoRand(seed + st * 4.1) * 3.2;
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, sh, 6), this.carvedStoneMat);
+        const pillar = new THREE.Mesh(this._geoCyl6, this.carvedStoneMat);
+        pillar.scale.set(0.64, sh, 0.64);
         const px = Math.cos(sa) * 7.2;
         const pz = Math.sin(sa) * 7.2;
         const py = grassSurfaceY(radius, px, pz, seed);
@@ -556,16 +589,17 @@ export class FloatingIslandsSystem {
         root.add(pillar);
 
         if (st < 2) {
-          const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), this.lanternMat);
+          const lantern = new THREE.Mesh(this._geoOcta0, this.lanternMat);
+          lantern.scale.setScalar(0.62);
           lantern.position.set(px, py + sh + 1.05, pz);
           root.add(lantern);
+          dynamicSet.add(lantern);
           floatingProps.push({ mesh: lantern, baseY: lantern.position.y, speed: 2.2, amp: 0.22, spin: 0.7 });
         }
       }
     } else {
-      const shardGeo = new THREE.CylinderGeometry(0.05, 1.85, 5.4, 6);
-      const shardTop = new THREE.Mesh(shardGeo, this.crystalMat);
-      const shardBot = new THREE.Mesh(shardGeo, this.crystalMat);
+      const shardTop = new THREE.Mesh(this._geoShardHex, this.crystalMat);
+      const shardBot = new THREE.Mesh(this._geoShardHex, this.crystalMat);
       shardBot.rotation.x = Math.PI;
       shardBot.scale.set(0.95, 0.52, 0.95);
       shardBot.position.y = -3.35;
@@ -574,21 +608,23 @@ export class FloatingIslandsSystem {
       const shardBaseY = centerY + 6.4;
       shardGroup.position.set(0, shardBaseY, 0);
       root.add(shardGroup);
+      dynamicSet.add(shardGroup);
       floatingProps.push({ mesh: shardGroup, baseY: shardBaseY, speed: 1.4, amp: 0.55, spin: 0.55 });
 
-      const haloRing = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.28, 7, 24), this.carvedStoneMat);
+      const haloRing = new THREE.Mesh(this._geoHaloRing, this.carvedStoneMat);
       const haloBaseY = centerY + 5.2;
       haloRing.position.set(0, haloBaseY, 0);
       haloRing.rotation.x = Math.PI * 0.40;
       root.add(haloRing);
+      dynamicSet.add(haloRing);
       floatingProps.push({ mesh: haloRing, baseY: haloBaseY, speed: 1.1, amp: 0.30, spin: -0.35 });
 
       for (let sc = 0; sc < 3; sc++) {
         const ang = (sc / 3) * Math.PI * 2 + seed;
         const sx = Math.cos(ang) * 3.4;
         const sz = Math.sin(ang) * 3.4;
-        const mini = new THREE.Mesh(new THREE.OctahedronGeometry(1.10, 0), this.crystalMat);
-        mini.scale.set(0.56, 1.85, 0.56);
+        const mini = new THREE.Mesh(this._geoOcta0, this.crystalMat);
+        mini.scale.set(1.10 * 0.56, 1.10 * 1.85, 1.10 * 0.56);
         mini.position.set(sx, grassSurfaceY(radius, sx, sz, seed) + 1.9, sz);
         mini.rotation.z = Math.cos(ang) * -0.25;
         root.add(mini);
@@ -599,12 +635,12 @@ export class FloatingIslandsSystem {
     if (hasWaterfall) {
       const poolZ = radius * 0.66;
       const poolY = grassSurfaceY(radius, 0, poolZ, seed);
-      const poolRim = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.55, 7, 18), this.carvedStoneMat);
+      const poolRim = new THREE.Mesh(this._geoPoolRim, this.carvedStoneMat);
       poolRim.rotation.x = Math.PI / 2;
       poolRim.position.set(0, poolY + 0.15, poolZ);
       root.add(poolRim);
 
-      const pool = new THREE.Mesh(new THREE.CircleGeometry(4.1, 18), this.waterfallMat);
+      const pool = new THREE.Mesh(this._geoPoolDisc, this.waterfallMat);
       pool.rotation.x = -Math.PI / 2;
       pool.position.set(0, poolY + 0.24, poolZ);
       root.add(pool);
@@ -622,9 +658,12 @@ export class FloatingIslandsSystem {
       root.add(fall);
 
       const addCrossedMist = (w, h, yPos, zPos) => {
-        const m1 = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.mistSprayMat);
+        const m1 = new THREE.Mesh(this._geoPlane1, this.mistSprayMat);
+        m1.scale.set(w, h, 1);
         m1.position.set(0, yPos, zPos);
-        const m2 = m1.clone();
+        const m2 = new THREE.Mesh(this._geoPlane1, this.mistSprayMat);
+        m2.scale.set(w, h, 1);
+        m2.position.set(0, yPos, zPos);
         m2.rotation.y = Math.PI * 0.5;
         root.add(m1, m2);
       };
@@ -655,8 +694,17 @@ export class FloatingIslandsSystem {
       const orbitPhase = (s / satCount) * Math.PI * 2 + seed;
       satMesh.position.set(Math.cos(orbitPhase) * orbitR, orbitY, Math.sin(orbitPhase) * orbitR);
       root.add(satMesh);
+      dynamicSet.add(satMesh);
       satellites.push({ mesh: satMesh, orbitR, orbitY, orbitPhase, speed: 0.13 + s * 0.035 });
     }
+
+    // Congelar todas las mallas estáticas de la isla para evitar cientos de recomputaciones de matriz cada frame
+    root.traverse((obj) => {
+      if (!dynamicSet.has(obj)) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+    });
 
     return {
       root,

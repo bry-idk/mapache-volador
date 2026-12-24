@@ -303,7 +303,8 @@ export class AtmosphericParticles {
 
     for (let t = 0; t < 4; t++) {
       const tr = this.trails[t];
-      tr.mesh.visible = this.uTrailAlpha.value > 0.015;
+      const showTrail = this.uTrailAlpha.value > 0.015;
+      tr.mesh.visible = showTrail;
       this.wingTips[t].getWorldPosition(this.tmpVec);
       if (!tr.initialized) {
         for (let k = 0; k < this.trailLength; k++) tr.history[k].copy(this.tmpVec);
@@ -315,31 +316,35 @@ export class AtmosphericParticles {
         for (let k = this.trailLength - 1; k > 0; k--) {
           tr.history[k].lerp(tr.history[k - 1], Math.min(1, dt * 16.0));
         }
-        // Suavizado laplaciano in-place (3 pasadas) para curvas fluidas sin quiebres en toneles 360°
-        for (let pass = 0; pass < 3; pass++) {
-          for (let k = 1; k < this.trailLength - 1; k++) {
-            const prev = tr.history[k - 1];
-            const cur = tr.history[k];
-            const next = tr.history[k + 1];
-            cur.x = prev.x * 0.25 + cur.x * 0.5 + next.x * 0.25;
-            cur.y = prev.y * 0.25 + cur.y * 0.5 + next.y * 0.25;
-            cur.z = prev.z * 0.25 + cur.z * 0.5 + next.z * 0.25;
+        // Suavizado laplaciano in-place (3 pasadas) solo cuando la estela es visible
+        if (showTrail) {
+          for (let pass = 0; pass < 3; pass++) {
+            for (let k = 1; k < this.trailLength - 1; k++) {
+              const prev = tr.history[k - 1];
+              const cur = tr.history[k];
+              const next = tr.history[k + 1];
+              cur.x = prev.x * 0.25 + cur.x * 0.5 + next.x * 0.25;
+              cur.y = prev.y * 0.25 + cur.y * 0.5 + next.y * 0.25;
+              cur.z = prev.z * 0.25 + cur.z * 0.5 + next.z * 0.25;
+            }
           }
         }
       }
 
-      const arr = tr.posAttr.array;
-      for (let k = 0; k < this.trailLength; k++) {
-        const pt = tr.history[k];
-        const w = ribbonWidth * (1.0 - k / this.trailLength);
-        arr[k * 6 + 0] = pt.x;
-        arr[k * 6 + 1] = pt.y + w;
-        arr[k * 6 + 2] = pt.z;
-        arr[k * 6 + 3] = pt.x;
-        arr[k * 6 + 4] = pt.y - w;
-        arr[k * 6 + 5] = pt.z;
+      if (showTrail) {
+        const arr = tr.posAttr.array;
+        for (let k = 0; k < this.trailLength; k++) {
+          const pt = tr.history[k];
+          const w = ribbonWidth * (1.0 - k / this.trailLength);
+          arr[k * 6 + 0] = pt.x;
+          arr[k * 6 + 1] = pt.y + w;
+          arr[k * 6 + 2] = pt.z;
+          arr[k * 6 + 3] = pt.x;
+          arr[k * 6 + 4] = pt.y - w;
+          arr[k * 6 + 5] = pt.z;
+        }
+        tr.posAttr.needsUpdate = true;
       }
-      tr.posAttr.needsUpdate = true;
 
       // Chispas iridiscentes al esprintar o hacer tonel 360°
       if ((sprintEnergy > 0.25 || rollEnergy > 0.25) && Math.random() < (sprintEnergy * 0.35 + rollEnergy * 0.72)) {
@@ -347,40 +352,45 @@ export class AtmosphericParticles {
       }
     }
 
-    // 3. Trazos de velocidad estilizados (invisibles en crucero normal)
+    // 3. Trazos de velocidad estilizados (invisibles en crucero normal -> sin carga de GPU)
     const targetStreak = THREE.MathUtils.clamp(sprintEnergy * 0.38 + (flightState.speed - 25) / 28 * 0.14, 0.0, 0.40);
     this.uStreakOpacity.value = THREE.MathUtils.lerp(this.uStreakOpacity.value, targetStreak, Math.min(1, dt * 8));
-    this.streakMesh.visible = this.uStreakOpacity.value > 0.01;
-    this.tmpDir.set(0, 0, -1).applyQuaternion(playerQuat);
-    this.tmpRight.set(1, 0, 0).applyQuaternion(playerQuat);
-    this.tmpUp.set(0, 1, 0).applyQuaternion(playerQuat);
+    const showStreaks = this.uStreakOpacity.value > 0.01;
+    this.streakMesh.visible = showStreaks;
+    if (showStreaks) {
+      this.tmpDir.set(0, 0, -1).applyQuaternion(playerQuat);
+      this.tmpRight.set(1, 0, 0).applyQuaternion(playerQuat);
+      this.tmpUp.set(0, 1, 0).applyQuaternion(playerQuat);
 
-    for (let i = 0; i < this.streakCount; i++) {
-      const s = this.streakData[i];
-      s.offsetZ += (flightState.speed * 1.65 * s.speed) * dt;
-      if (s.offsetZ > 24) s.offsetZ -= 64;
+      for (let i = 0; i < this.streakCount; i++) {
+        const s = this.streakData[i];
+        s.offsetZ += (flightState.speed * 1.65 * s.speed) * dt;
+        if (s.offsetZ > 24) s.offsetZ -= 64;
 
-      this.streakDummy.position
-        .copy(playerPos)
-        .addScaledVector(this.tmpRight, s.localX)
-        .addScaledVector(this.tmpUp, s.localY)
-        .addScaledVector(this.tmpDir, -s.offsetZ + 18);
-      this.streakDummy.quaternion.copy(playerQuat);
-      this.streakDummy.scale.set(1, 1, 1.0 + sprintEnergy * 1.4);
-      this.streakDummy.updateMatrix();
-      this.streakMesh.setMatrixAt(i, this.streakDummy.matrix);
+        this.streakDummy.position
+          .copy(playerPos)
+          .addScaledVector(this.tmpRight, s.localX)
+          .addScaledVector(this.tmpUp, s.localY)
+          .addScaledVector(this.tmpDir, -s.offsetZ + 18);
+        this.streakDummy.quaternion.copy(playerQuat);
+        this.streakDummy.scale.set(1, 1, 1.0 + sprintEnergy * 1.4);
+        this.streakDummy.updateMatrix();
+        this.streakMesh.setMatrixAt(i, this.streakDummy.matrix);
+      }
+      this.streakMesh.instanceMatrix.needsUpdate = true;
     }
-    this.streakMesh.instanceMatrix.needsUpdate = true;
 
-    // 4. Niebla al atravesar nubes
+    // 4. Niebla al atravesar nubes (evita subir instanceMatrix cuando el pool está vacío)
     if (cloudImmersion > 0.12 && Math.random() < cloudImmersion * 0.72) {
       this._spawnMist(playerPos, flightState.velocity);
     }
+    let anyMist = false;
     for (let i = 0; i < this.mistCount; i++) {
       const p = this.mistPool[i];
       if (p.age >= p.maxAge) {
         this.mistDummy.scale.setScalar(0);
       } else {
+        anyMist = true;
         p.age += dt;
         const f = p.age / p.maxAge;
         p.pos.addScaledVector(p.vel, dt);
@@ -389,17 +399,25 @@ export class AtmosphericParticles {
         this.mistDummy.quaternion.copy(camQuat);
         this.mistDummy.scale.setScalar(p.startScale * (0.4 + f * 1.6) * env);
       }
-      this.mistDummy.updateMatrix();
-      this.mistMesh.setMatrixAt(i, this.mistDummy.matrix);
+      if (anyMist || this._hadMist) {
+        this.mistDummy.updateMatrix();
+        this.mistMesh.setMatrixAt(i, this.mistDummy.matrix);
+      }
     }
-    this.mistMesh.instanceMatrix.needsUpdate = true;
+    if (anyMist || this._hadMist) {
+      this.mistMesh.instanceMatrix.needsUpdate = true;
+      this._hadMist = anyMist;
+    }
+    this.mistMesh.visible = anyMist;
 
-    // 5. Actualizar chispas iridiscentes
+    // 5. Actualizar chispas iridiscentes (evita subir instanceMatrix cuando no hay chispas activas)
+    let anySpark = false;
     for (let i = 0; i < this.sparkCount; i++) {
       const sp = this.sparkPool[i];
       if (sp.age >= sp.maxAge) {
         this.sparkDummy.scale.setScalar(0);
       } else {
+        anySpark = true;
         sp.age += dt;
         const f = sp.age / sp.maxAge;
         sp.pos.addScaledVector(sp.vel, dt);
@@ -408,9 +426,15 @@ export class AtmosphericParticles {
         this.sparkDummy.quaternion.copy(camQuat);
         this.sparkDummy.scale.setScalar(sp.scale * env);
       }
-      this.sparkDummy.updateMatrix();
-      this.sparkMesh.setMatrixAt(i, this.sparkDummy.matrix);
+      if (anySpark || this._hadSpark) {
+        this.sparkDummy.updateMatrix();
+        this.sparkMesh.setMatrixAt(i, this.sparkDummy.matrix);
+      }
     }
-    this.sparkMesh.instanceMatrix.needsUpdate = true;
+    if (anySpark || this._hadSpark) {
+      this.sparkMesh.instanceMatrix.needsUpdate = true;
+      this._hadSpark = anySpark;
+    }
+    this.sparkMesh.visible = anySpark;
   }
 }

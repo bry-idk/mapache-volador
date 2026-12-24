@@ -4,6 +4,7 @@ import {
   Fn,
   If,
   Loop,
+  Break,
   uniform,
   float,
   int,
@@ -182,6 +183,9 @@ async function bootstrap() {
         const skyUnoccluded = smoothstep(0.99985, 0.99999, dSample);
         // Cada oclusor sólido atenúa con fuerza la transmitancia del rayo, tallando haces y sombras crepusculares nítidas
         beamTrans.mulAssign(mix(float(0.66), float(1.0), skyUnoccluded));
+        If(beamTrans.lessThan(0.025), () => {
+          Break();
+        });
 
         // Emisor de alto contraste: disco solar + claros brillantes entre nubes (núcleos densos proyectan sombra)
         const cSample = scenePassColor.sample(clampedUV).rgb;

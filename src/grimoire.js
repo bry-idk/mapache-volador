@@ -18,6 +18,7 @@ import {
   max,
   uv,
   fract,
+  instancedBufferAttribute,
   time
 } from 'three/tsl';
 
@@ -394,6 +395,16 @@ export class GrimoireSpellSystem {
     this.bookLight = new THREE.PointLight(0xb25cff, 1.2, 3.8, 1.8);
     this.bookLight.position.set(0.08, 0.28, -0.05);
     this.bookAnchor.add(this.bookLight);
+    this.bookLight.updateMatrix();
+    this.bookLight.matrixAutoUpdate = false;
+
+    const animSet = new Set([this.bookAnchor, this.bookBody, this.leftCoverPivot, this.rightCoverPivot, ...this.flutterPages]);
+    this.bookBody.traverse((obj) => {
+      if (obj.isMesh && !animSet.has(obj)) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+    });
   }
 
   _buildCastingCircles() {
@@ -559,33 +570,53 @@ export class GrimoireSpellSystem {
       });
     }
 
-    // Estela / explosión de anillos rúnicos expansivos en espacio mundial
+    // Estela / explosión de anillos rúnicos expansivos: 1 solo InstancedMesh + 1 shader compartido (antes 10 materiales)
+    this.maxRings = 10;
     this.shockRings = [];
+    this.ringDummy = new THREE.Object3D();
+    this.ringFadeArray = new Float32Array(this.maxRings);
+    this.ringFadeAttr = new THREE.InstancedBufferAttribute(this.ringFadeArray, 1);
+    this.ringFadeAttr.setUsage(THREE.DynamicDrawUsage);
+    const aRingFade = instancedBufferAttribute(this.ringFadeAttr);
+
     const srGeo = new THREE.PlaneGeometry(1.0, 1.0);
-    for (let i = 0; i < 10; i++) {
-      const mat = new THREE.MeshBasicNodeMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        blending: THREE.NormalBlending
+    const srMat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending
+    });
+    srMat.colorNode = Fn(() => {
+      const p = uv().sub(0.5).mul(2.0);
+      const r = length(p);
+      const ang = atan(p.y, p.x);
+      const ring = smoothstep(0.10, 0.015, abs(r.sub(0.76)));
+      const ticks = smoothstep(0.35, 0.85, sin(ang.mul(16.0))).mul(smoothstep(0.16, 0.02, abs(r.sub(0.63))));
+      const m = clamp(ring.add(ticks.mul(0.85)), 0.0, 1.0);
+      const col = mix(vec3(0.45, 0.07, 0.96), vec3(0.94, 0.68, 1.0), ring);
+      return vec4(col.mul(1.22), m.mul(aRingFade));
+    })();
+    this.ringMesh = new THREE.InstancedMesh(srGeo, srMat, this.maxRings);
+    this.ringMesh.frustumCulled = false;
+    this.ringMesh.visible = false;
+    this.ringDummy.scale.setScalar(0);
+    this.ringDummy.updateMatrix();
+    for (let i = 0; i < this.maxRings; i++) {
+      this.ringMesh.setMatrixAt(i, this.ringDummy.matrix);
+      this.shockRings.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        quat: new THREE.Quaternion(),
+        age: 0,
+        maxAge: 0.9,
+        startScale: 1.0,
+        endScale: 5.5
       });
-      const uFade = uniform(0.0);
-      mat.colorNode = Fn(() => {
-        const p = uv().sub(0.5).mul(2.0);
-        const r = length(p);
-        const ang = atan(p.y, p.x);
-        const ring = smoothstep(0.10, 0.015, abs(r.sub(0.76)));
-        const ticks = smoothstep(0.35, 0.85, sin(ang.mul(16.0))).mul(smoothstep(0.16, 0.02, abs(r.sub(0.63))));
-        const m = clamp(ring.add(ticks.mul(0.85)), 0.0, 1.0);
-        const col = mix(vec3(0.45, 0.07, 0.96), vec3(0.94, 0.68, 1.0), ring);
-        return vec4(col.mul(1.22), m.mul(uFade));
-      })();
-      const mesh = new THREE.Mesh(srGeo, mat);
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.shockRings.push({ active: false, mesh, uFade, age: 0, maxAge: 0.9, startScale: 1.0, endScale: 5.5 });
     }
+    this.ringMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.ringMesh);
     this.ringCursor = 0;
+    this._hadRings = false;
   }
 
   _buildParticles() {
@@ -661,17 +692,17 @@ export class GrimoireSpellSystem {
   }
 
   _spawnShockRing(pos, quat, startScale, endScale, maxAge) {
-    const sr = this.shockRings[this.ringCursor];
-    this.ringCursor = (this.ringCursor + 1) % this.shockRings.length;
+    const idx = this.ringCursor;
+    this.ringCursor = (idx + 1) % this.maxRings;
+    const sr = this.shockRings[idx];
     sr.active = true;
-    sr.mesh.visible = true;
-    sr.mesh.position.copy(pos);
-    sr.mesh.quaternion.copy(quat);
+    sr.pos.copy(pos);
+    sr.quat.copy(quat);
     sr.startScale = startScale;
     sr.endScale = endScale;
     sr.age = 0;
     sr.maxAge = maxAge;
-    sr.uFade.value = 0.92;
+    this.ringFadeArray[idx] = 0.92;
   }
 
   /**
@@ -682,7 +713,7 @@ export class GrimoireSpellSystem {
     this.cooldown = 0.34;
     this.castEnergy = 1.0;
 
-    this.dragonflyRoot.updateMatrixWorld(true);
+    this.circleGroup.updateWorldMatrix(true, false);
     this._tmpQuat.copy(flightState.quaternion);
     this._tmpForward.set(0, 0, -1).applyQuaternion(this._tmpQuat).normalize();
     this._tmpRight.set(1, 0, 0).applyQuaternion(this._tmpQuat).normalize();
@@ -911,23 +942,47 @@ export class GrimoireSpellSystem {
       }
     }
 
-    // --- 6. ANILLOS RÚNICOS EXPANSIVOS ---
-    for (let i = 0; i < this.shockRings.length; i++) {
+    // --- 6. ANILLOS RÚNICOS EXPANSIVOS (1 InstancedMesh compartido + fade por instancia) ---
+    let anyRings = false;
+    for (let i = 0; i < this.maxRings; i++) {
       const sr = this.shockRings[i];
-      if (!sr.active) continue;
+      if (!sr.active) {
+        if (this._hadRings) {
+          this.ringDummy.scale.setScalar(0);
+          this.ringDummy.updateMatrix();
+          this.ringMesh.setMatrixAt(i, this.ringDummy.matrix);
+          this.ringFadeArray[i] = 0.0;
+        }
+        continue;
+      }
       sr.age += safeDt;
       if (sr.age >= sr.maxAge) {
         sr.active = false;
-        sr.mesh.visible = false;
+        this.ringDummy.scale.setScalar(0);
+        this.ringDummy.updateMatrix();
+        this.ringMesh.setMatrixAt(i, this.ringDummy.matrix);
+        this.ringFadeArray[i] = 0.0;
         continue;
       }
+      anyRings = true;
       const f = sr.age / sr.maxAge;
       const eased = 1.0 - Math.pow(1.0 - f, 3.0);
-      sr.mesh.scale.setScalar(THREE.MathUtils.lerp(sr.startScale, sr.endScale, eased));
-      sr.uFade.value = (1.0 - f) * 0.90;
+      this.ringDummy.position.copy(sr.pos);
+      this.ringDummy.quaternion.copy(sr.quat);
+      this.ringDummy.scale.setScalar(THREE.MathUtils.lerp(sr.startScale, sr.endScale, eased));
+      this.ringDummy.updateMatrix();
+      this.ringMesh.setMatrixAt(i, this.ringDummy.matrix);
+      this.ringFadeArray[i] = (1.0 - f) * 0.90;
     }
+    if (anyRings || this._hadRings) {
+      this.ringMesh.instanceMatrix.needsUpdate = true;
+      this.ringFadeAttr.needsUpdate = true;
+      this._hadRings = anyRings;
+    }
+    this.ringMesh.visible = anyRings;
 
-    // --- 7. ACTUALIZAR PARTÍCULAS MÁGICAS INSTANCIADAS ---
+    // --- 7. ACTUALIZAR PARTÍCULAS MÁGICAS INSTANCIADAS (evita subir GPU si está vacío) ---
+    let anyParticles = false;
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.pPool[i];
       if (!p.active) {
@@ -938,6 +993,7 @@ export class GrimoireSpellSystem {
           p.active = false;
           this.pDummy.scale.setScalar(0);
         } else {
+          anyParticles = true;
           const f = p.age / p.maxAge;
           p.pos.addScaledVector(p.vel, safeDt);
           p.vel.multiplyScalar(0.95);
@@ -947,9 +1003,15 @@ export class GrimoireSpellSystem {
           this.pDummy.scale.setScalar(p.scale * env);
         }
       }
-      this.pDummy.updateMatrix();
-      this.particleMesh.setMatrixAt(i, this.pDummy.matrix);
+      if (anyParticles || this._hadParticles) {
+        this.pDummy.updateMatrix();
+        this.particleMesh.setMatrixAt(i, this.pDummy.matrix);
+      }
     }
-    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (anyParticles || this._hadParticles) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      this._hadParticles = anyParticles;
+    }
+    this.particleMesh.visible = anyParticles;
   }
 }
