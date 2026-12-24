@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn,
+  uniform,
   float,
   vec3,
   mix,
@@ -249,6 +250,7 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
   mantleGroup.add(claspRim);
 
   // --- 2. MATERIALES TSL MULTICAPA (BROCADO REAL + ESCLAVINA + CINTAS DE SEDA) ---
+  const uMagicGlow = uniform(0.0);
 
   // A. Material del manto principal: terciopelo imperial + brocado jacquard + triple borde metálico dorado
   const mainClothMat = new THREE.MeshPhysicalNodeMaterial({
@@ -317,6 +319,11 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     const sssAmethyst = vec3(0.32, 0.08, 0.48).mul(backLight.mul(0.40));
 
     return baseVelvet.add(vec3(0.25, 0.09, 0.42).mul(sheenRim).mul(float(1.0).sub(trimMask))).add(sssAmethyst);
+  })();
+  mainClothMat.emissiveNode = Fn(() => {
+    const vC = uv().y;
+    const upperGlow = smoothstep(0.62, 0.0, vC).mul(uMagicGlow);
+    return vec3(0.56, 0.18, 1.0).mul(upperGlow.mul(0.42));
   })();
   mainClothMat.metalnessNode = Fn(() => mix(float(0.03), float(0.90), computeMainTrimMask()))();
   mainClothMat.roughnessNode = Fn(() => mix(float(0.84), float(0.22), computeMainTrimMask()))();
@@ -817,9 +824,15 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
               }
             }
 
-            positions[p3] = px;
-            positions[p3 + 1] = py;
-            positions[p3 + 2] = pz;
+            if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
+              px = positions[p3];
+              py = positions[p3 + 1];
+              pz = positions[p3 + 2];
+            } else {
+              positions[p3] = px;
+              positions[p3 + 1] = py;
+              positions[p3 + 2] = pz;
+            }
           }
         }
       }
@@ -872,8 +885,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     // 1. Manto imperial principal: seda pesada y fluida con grandes crestas S viajeras
     stepLayer(mainLayer, {
       ...shared,
-      subSteps: 4,
-      iterations: 4,
+      subSteps: 3,
+      iterations: 3,
       damping: 0.985,
       phaseShift: 0.0,
       waveScale: 1.18,
@@ -889,8 +902,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     // 2. Esclavina superior festoneada: ondea suave y pegada al flujo del manto sin abombarse
     stepLayer(shoulderLayer, {
       ...shared,
-      subSteps: 3,
-      iterations: 3,
+      subSteps: 2,
+      iterations: 2,
       damping: 0.978,
       phaseShift: 1.35,
       waveScale: 0.62,
@@ -906,8 +919,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     // 3. Cintas de seda izquierda y derecha: ligeras y serpentinas a los flancos
     stepLayer(ribbonLeft, {
       ...shared,
-      subSteps: 3,
-      iterations: 3,
+      subSteps: 2,
+      iterations: 2,
       damping: 0.988,
       phaseShift: 2.35,
       waveScale: 1.25,
@@ -922,8 +935,8 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
 
     stepLayer(ribbonRight, {
       ...shared,
-      subSteps: 3,
-      iterations: 3,
+      subSteps: 2,
+      iterations: 2,
       damping: 0.988,
       phaseShift: 3.85,
       waveScale: 1.25,
@@ -943,6 +956,9 @@ export function createPurpleCape(scene, riderSpinePivot, sunDirUniform) {
     ribbons: [ribbonLeft.mesh, ribbonRight.mesh],
     mantleGroup,
     resetToAnchors,
+    setMagicGlow(v) {
+      uMagicGlow.value = v;
+    },
     update
   };
 }

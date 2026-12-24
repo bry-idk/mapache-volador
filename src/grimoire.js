@@ -391,13 +391,7 @@ export class GrimoireSpellSystem {
     this.bookHoverRing.position.set(0, -0.18, 0);
     this.bookAnchor.add(this.bookHoverRing);
 
-    // Luz real violeta compacta del grimorio
-    this.bookLight = new THREE.PointLight(0xb25cff, 1.2, 3.8, 1.8);
-    this.bookLight.position.set(0.08, 0.28, -0.05);
-    this.bookAnchor.add(this.bookLight);
-    this.bookLight.updateMatrix();
-    this.bookLight.matrixAutoUpdate = false;
-
+    // Congelar mallas estáticas decorativas del libro (solo los pivotes de tapas/hojas y aura se animan)
     const animSet = new Set([this.bookAnchor, this.bookBody, this.leftCoverPivot, this.rightCoverPivot, ...this.flutterPages]);
     this.bookBody.traverse((obj) => {
       if (obj.isMesh && !animSet.has(obj)) {
@@ -453,10 +447,22 @@ export class GrimoireSpellSystem {
     this.castBeam = new THREE.Mesh(beamGeo, beamMat);
     this.circleGroup.add(this.castBeam);
 
-    // Luz real violeta compacta desde el sello rúnico hacia el mapache y la libélula
-    this.circleLight = new THREE.PointLight(0x9138ff, 0, 7.2, 1.7);
-    this.circleLight.position.set(0, 0.05, 0.45);
-    this.circleGroup.add(this.circleLight);
+    // Halo volumétrico violeta de coste prácticamente nulo (reemplaza PointLights pesadas que congelaban GPUs)
+    const haloMat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+    haloMat.colorNode = Fn(() => {
+      const d = length(uv().sub(0.5).mul(2.0));
+      const g = pow(smoothstep(1.0, 0.0, d), 2.4);
+      const pulse = sin(time.mul(14.0)).mul(0.08).add(0.92);
+      return vec4(vec3(0.58, 0.18, 1.0).mul(1.05).mul(pulse), g.mul(this.uOuterRuneOpacity).mul(0.28));
+    })();
+    this.circleGlowHalo = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8), haloMat);
+    this.circleGlowHalo.position.set(0, 0, 0.12);
+    this.circleGroup.add(this.circleGlowHalo);
   }
 
   _buildLightningPool() {
@@ -823,8 +829,7 @@ export class GrimoireSpellSystem {
     this.coreRuneCircle.rotation.z = elapsed * 2.9;
     this.castBeam.visible = this.castEnergy > 0.06;
     const flick = 0.88 + Math.sin(elapsed * 37.0) * 0.08 + Math.sin(elapsed * 16.0) * 0.06;
-    this.circleLight.intensity = this.castEnergy * 15.0 * flick;
-    this.bookLight.intensity = 1.1 + this.castEnergy * 5.2 * flick;
+    this.circleGlowHalo.scale.setScalar(0.92 + 0.16 * flick);
     this.uOuterRuneOpacity.value = Math.min(1, this.castEnergy * 1.25);
     this.uInnerRuneOpacity.value = Math.min(1, this.castEnergy * 1.45);
     this.circleGroup.visible = this.castEnergy > 0.02;

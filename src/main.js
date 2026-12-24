@@ -76,15 +76,16 @@ async function bootstrap() {
   }
 
   if (backend?.isWebGPUBackend) {
-    PARAMS.cloudQuality = 'high';
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    PARAMS.cloudQuality = 'medium';
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   } else if (isSoftwareGL) {
     PARAMS.cloudQuality = 'low';
     renderer.setPixelRatio(1);
   } else {
     PARAMS.cloudQuality = 'medium';
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
   }
+  const basePixelRatio = renderer.getPixelRatio();
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(49, width / height, 0.25, 3200);
@@ -161,16 +162,16 @@ async function bootstrap() {
       const uvStart = screenUV;
       const toSun = uSunScreenUV.sub(uvStart);
       const distToSun = length(toSun);
-      // Vector de marcha largo hacia el sol para que islas flotantes y dragón proyecten haces y sombras crepusculares nítidas
+      // Vector de marcha largo hacia el sol (16 pasos + IGN jitter: 33% más rápido y suave)
       const stepScale = min(float(0.96), float(0.92).div(max(distToSun, 0.22)));
-      const deltaUV = toSun.mul(stepScale).div(24.0);
+      const deltaUV = toSun.mul(stepScale).div(16.0);
       const jitter = interleavedGradientNoise(screenCoordinate);
       const sUV = uvStart.add(deltaUV.mul(jitter)).toVar();
       const illumDecay = float(1.0).toVar();
       const beamTrans = float(1.0).toVar();
       const rayAccum = vec3(0.0).toVar();
 
-      Loop({ start: int(0), end: int(24), type: 'int', condition: '<' }, () => {
+      Loop({ start: int(0), end: int(16), type: 'int', condition: '<' }, () => {
         sUV.addAssign(deltaUV);
         const clampedUV = clamp(sUV, vec2(0.002), vec2(0.998));
         const inBounds = smoothstep(0.0, 0.03, sUV.x)
@@ -182,8 +183,8 @@ async function bootstrap() {
         const dSample = scenePassDepth.sample(clampedUV).r;
         const skyUnoccluded = smoothstep(0.99985, 0.99999, dSample);
         // Cada oclusor sólido atenúa con fuerza la transmitancia del rayo, tallando haces y sombras crepusculares nítidas
-        beamTrans.mulAssign(mix(float(0.66), float(1.0), skyUnoccluded));
-        If(beamTrans.lessThan(0.025), () => {
+        beamTrans.mulAssign(mix(float(0.58), float(1.0), skyUnoccluded));
+        If(beamTrans.lessThan(0.03), () => {
           Break();
         });
 
@@ -196,11 +197,11 @@ async function bootstrap() {
 
         const weight = skyUnoccluded.mul(beamTrans).mul(emitter).mul(inBounds).mul(illumDecay);
         rayAccum.addAssign(mix(uSunRayColor, cSample, 0.20).mul(weight));
-        illumDecay.mulAssign(0.930);
+        illumDecay.mulAssign(0.905);
       });
 
       const radialEnv = exp(distToSun.mul(-1.05)).mul(0.84).add(0.16);
-      const rawShaft = rayAccum.div(24.0).mul(uSunRayIntensity).mul(radialEnv).mul(1.48);
+      const rawShaft = rayAccum.div(16.0).mul(uSunRayIntensity).mul(radialEnv).mul(1.48);
       // Compresión suave de altas luces para haces cinematográficos intensos sin quemar la imagen
       volRays.assign(rawShaft.div(rawShaft.mul(0.62).add(1.0)));
     });
@@ -285,6 +286,7 @@ async function bootstrap() {
         skyAndClouds.updateSunDirection();
         environment.updateSun();
       } else {
+        if (key === 'cloudQuality') autoGovernorActive = false;
         skyAndClouds.syncParams();
       }
     },
@@ -384,7 +386,60 @@ async function bootstrap() {
     renderer.setSize(w, h);
   });
 
+  // Track manual quality override so adaptive governor respects user choice
+  let autoGovernorActive = !isSoftwareGL;
+  const origSyncQuality = ui.syncQuality;
+
+  // Protección frente a pérdida de contexto WebGL / dispositivo WebGPU y pausas de pestaña
+  let contextLost = false;
+  let tabHidden = false;
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
+    console.warn('Contexto WebGL perdido; pausando bucle hasta recuperación.');
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+    timer.reset?.();
+    console.info('Contexto WebGL restaurado.');
+  });
+  if (backend?.isWebGPUBackend && backend?.device?.lost) {
+    backend.device.lost.then((info) => {
+      contextLost = true;
+      console.warn('Dispositivo WebGPU perdido:', info?.message || info?.reason || info);
+    }).catch(() => {});
+  }
+
   const timer = new THREE.Timer();
+  document.addEventListener('visibilitychange', () => {
+    tabHidden = document.hidden;
+    if (!tabHidden) timer.reset?.();
+  });
+
+  // Precalentar shaders de VFX inicialmente ocultos para evitar tirones/congelamientos al primer hechizo/sprint/nube
+  try {
+    const restored = [];
+    scene.traverse((obj) => {
+      if (obj.visible === false && (obj.isMesh || obj.isGroup)) {
+        restored.push(obj);
+        obj.visible = true;
+      }
+    });
+    if (typeof renderer.compileAsync === 'function') {
+      await renderer.compileAsync(scene, camera);
+    }
+    for (let i = 0; i < restored.length; i++) restored[i].visible = false;
+  } catch (preErr) {
+    console.warn('Precalentado de shaders omitido:', preErr);
+  }
+
+  // Gobernador adaptativo de resolución y pasos volumétricos (evita freezes en GPUs integradas/portátiles)
+  let emaFrameMs = 16.7;
+  let slowAccumSec = 0;
+  let adaptStage = 0;
+  let lastPerfTs = performance.now();
+  const qualityOrder = ['high', 'medium', 'low'];
+
   const cloudSampleOut = { immersion: 0, shadow: 0 };
   const tmpSunWorld = new THREE.Vector3();
   const tmpCamFwd = new THREE.Vector3();
@@ -392,6 +447,39 @@ async function bootstrap() {
   let lastInThermal = false;
 
   renderer.setAnimationLoop(() => {
+    if (contextLost || tabHidden) return;
+    const nowPerf = performance.now();
+    const wallMs = nowPerf - lastPerfTs;
+    lastPerfTs = nowPerf;
+    if (autoGovernorActive && wallMs > 1 && wallMs < 250) {
+      emaFrameMs = emaFrameMs * 0.92 + wallMs * 0.08;
+      if (emaFrameMs > 46 && adaptStage < 3) {
+        slowAccumSec += Math.min(wallMs * 0.001, 0.05);
+        if (slowAccumSec > 2.2) {
+          slowAccumSec = 0;
+          adaptStage++;
+          if (adaptStage === 1) {
+            renderer.setPixelRatio(Math.min(basePixelRatio, 1.0));
+          } else if (adaptStage === 2 && PARAMS.cloudQuality !== 'low') {
+            const idx = qualityOrder.indexOf(PARAMS.cloudQuality);
+            const nextQ = qualityOrder[Math.min(qualityOrder.length - 1, idx + 1)] || 'low';
+            PARAMS.cloudQuality = nextQ;
+            skyAndClouds.syncParams();
+            origSyncQuality(nextQ);
+          } else if (adaptStage === 3) {
+            renderer.setPixelRatio(Math.min(basePixelRatio, 0.85));
+            PARAMS.cloudQuality = 'low';
+            skyAndClouds.syncParams();
+            origSyncQuality('low');
+            autoGovernorActive = false;
+          }
+          emaFrameMs = 24;
+        }
+      } else {
+        slowAccumSec = Math.max(0, slowAccumSec - 0.02);
+      }
+    }
+
     timer.update();
     const rawDt = timer.getDelta();
     const dt = Math.min(Math.max(rawDt, 0.001), 0.045);
@@ -465,6 +553,7 @@ async function bootstrap() {
     }
     grimoire.update(dt, elapsed, flightState, camera, audio);
     raccoon.setMagicGlow(grimoire.castEnergy);
+    cape.setMagicGlow(grimoire.castEnergy);
     uCastPulse.value = THREE.MathUtils.lerp(uCastPulse.value, grimoire.castEnergy, Math.min(1, dt * 10));
 
     particles.update(dt, elapsed, flightState.position, flightState.quaternion, flightState, cloudSampleOut.immersion, camera);
