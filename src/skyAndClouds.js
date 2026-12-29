@@ -29,7 +29,9 @@ import {
   modelPosition,
   modelScale,
   cameraPosition,
-  screenUV,
+  screenCoordinate,
+  interleavedGradientNoise,
+  floor,
   vec2,
   Discard,
   Break
@@ -45,14 +47,6 @@ const hgPhase = Fn(([cosTheta, g]) => {
   const g2 = g.mul(g);
   const denom = float(1.0).add(g2).sub(float(2.0).mul(g).mul(cosTheta)).max(0.05);
   return float(1.0).sub(g2).div(pow(denom, 1.5).mul(4.0 * PI));
-});
-
-/**
- * Ruido intercalado de gradiente (IGN) para eliminar banding en raymarching.
- */
-const hashScreen = Fn(([p]) => {
-  const magic = vec3(0.06711056, 0.00583715, 52.9829189);
-  return fract(magic.z.mul(fract(dot(p, magic.xy))));
 });
 
 export class SkyAndCloudsSystem {
@@ -97,7 +91,7 @@ export class SkyAndCloudsSystem {
   }
 
   _createSkyAndDeck() {
-    const geo = new THREE.SphereGeometry(2200, 48, 32);
+    const geo = new THREE.SphereGeometry(2200, 32, 20);
     const mat = new THREE.MeshBasicNodeMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -168,6 +162,18 @@ export class SkyAndCloudsSystem {
       skyBase.addAssign(uSunColor.mul(mieBroad.add(mieTight).mul(aboveMask)));
       skyBase.addAssign(uSunColor.mul(sunDisc.add(sunHalo)).mul(smoothstep(-0.06, 0.02, y)));
 
+      // 2B. Estrellas sutiles de cenit al atardecer / crepúsculo (coste cero de geometría)
+      const twilightMask = smoothstep(0.26, 0.06, uSunDir.y).mul(smoothstep(0.16, 0.48, y));
+      If(twilightMask.greaterThan(0.01), () => {
+        const starGrid = rd.xz.div(max(y, 0.12)).mul(52.0);
+        const cellId = floor(starGrid);
+        const cellUv = fract(starGrid).sub(0.5);
+        const rnd = fract(sin(dot(cellId, vec2(127.1, 311.7))).mul(43758.5453));
+        const starCore = smoothstep(0.16, 0.02, length(cellUv)).mul(smoothstep(0.955, 0.998, rnd));
+        const starTint = mix(vec3(0.82, 0.88, 1.0), vec3(1.0, 0.92, 0.78), fract(rnd.mul(19.7)));
+        skyBase.addAssign(starTint.mul(starCore.mul(twilightMask).mul(1.35)));
+      });
+
       // 3. Dos capas de cirros y velos altos (arriba del horizonte) para mayor profundidad atmosférica
       const finalCol = skyBase.toVar();
       If(y.greaterThan(0.02), () => {
@@ -182,7 +188,7 @@ export class SkyAndCloudsSystem {
         finalCol.assign(mix(finalCol, wispCol, wisp.mul(0.46).mul(clamp(uCloudCoverage.mul(1.12), 0.15, 1.0))));
       });
 
-      // 4. Raymarching volumétrico del mar infinito de cúmulos bajo el horizonte
+      // 4. Raymarching volumétrico del mar infinito de cúmulos bajo el horizonte (IGN blue-noise anti-banding)
       const camAlt = uPlayerOffset.y.clamp(-60.0, 220.0);
       const layerBottom = float(-165.0).sub(camAlt);
       const layerTop = float(-38.0).sub(camAlt);
@@ -197,12 +203,12 @@ export class SkyAndCloudsSystem {
         If(tEnd.greaterThan(tStart), () => {
           const stepsF = clamp(uSkySteps, 8.0, 32.0);
           const dt = tEnd.sub(tStart).div(stepsF);
-          const jitter = hashScreen(screenUV.mul(vec2(1280.0, 720.0))).mul(0.45);
+          const jitter = interleavedGradientNoise(screenCoordinate).mul(0.65);
           const tCur = tStart.add(dt.mul(jitter)).toVar();
 
           const trans = float(1.0).toVar();
           const accum = vec3(0.0).toVar();
-          const phase = mix(hgPhase(cosSun, float(0.72)), hgPhase(cosSun, float(-0.24)), 0.34).mul(2.1);
+          const phase = mix(hgPhase(cosSun, float(0.72)), hgPhase(cosSun, float(-0.24)), 0.34).mul(2.15);
           const silverMask = pow(max(cosSun, 0.0), 9.0);
 
           Loop({ start: int(0), end: int(32), type: 'int', condition: '<' }, ({ i }) => {
@@ -219,17 +225,17 @@ export class SkyAndCloudsSystem {
               const sunP = sampleP.add(uSunDir.mul(48.0));
               const sunOpt = sampleDeckDensity(sunP, uCloudCoverage).mul(2.05).mul(uCloudDensity);
 
-              // Multi-dispersión de 2 octavas con mayor contraste entre crestas doradas y valles índigo
+              // Multi-dispersión de 2 octavas con contraste pictórico entre crestas doradas y valles índigo
               const beer1 = exp(sunOpt.mul(-3.1));
-              const beer2 = exp(sunOpt.mul(-0.66)).mul(0.34);
+              const beer2 = exp(sunOpt.mul(-0.66)).mul(0.36);
               const beer = max(beer1, beer2);
-              const powder = float(1.0).sub(exp(dens.mul(-4.2)));
-              const lightAmt = clamp(mix(beer, beer.mul(powder).mul(2.3), 0.52), 0.0, 1.45);
+              const powder = float(1.0).sub(exp(dens.mul(-4.4)));
+              const lightAmt = clamp(mix(beer, beer.mul(powder).mul(2.35), 0.54), 0.0, 1.48);
 
               const heightGrad = clamp(sampleP.y.add(165.0).div(130.0), 0.0, 1.0);
-              const ambient = mix(uCloudShadow.mul(0.85), uCloudMid, smoothstep(0.06, 0.70, heightGrad));
-              const litCol = mix(ambient, uCloudLit, clamp(lightAmt.mul(1.12).add(heightGrad.mul(0.24)), 0.0, 1.0));
-              const scatter = uCloudSilver.mul(phase.mul(0.34).add(silverMask.mul(0.76)).mul(exp(sunOpt.mul(-1.2))));
+              const skyBounce = mix(uCloudShadow.mul(0.84), uSkyMid.mul(0.45).add(uCloudMid.mul(0.62)), smoothstep(0.06, 0.78, heightGrad));
+              const litCol = mix(skyBounce, uCloudLit, clamp(lightAmt.mul(1.12).add(heightGrad.mul(0.24)), 0.0, 1.0));
+              const scatter = uCloudSilver.mul(phase.mul(0.36).add(silverMask.mul(0.80)).mul(exp(sunOpt.mul(-1.18))));
 
               const stepAlpha = float(1.0).sub(exp(dens.mul(dt).mul(-0.032)));
               accum.addAssign(trans.mul(litCol.add(scatter)).mul(stepAlpha));
@@ -250,12 +256,12 @@ export class SkyAndCloudsSystem {
       const horizonBand = exp(abs(y.add(0.008)).mul(-18.0)).mul(0.22);
       finalCol.assign(mix(finalCol, mix(uFogColor, uSunColor, pow(max(cosSun, 0.0), 6.0).mul(0.38)), horizonBand));
 
-      // 6. Rayos crepusculares 3D volumétricos reales (raymarching atmosférico de 12 pasos con proyección solar coherente)
+      // 6. Rayos crepusculares 3D volumétricos reales (10 pasos + IGN jitter: más limpios y 17% más rápidos)
       If(cosSun.greaterThan(0.15).and(uVolumetricRays.greaterThan(0.01)), () => {
         const sunRight = normalize(cross(vec3(0.0, 1.0, 0.0), uSunDir));
         const sunUp = normalize(cross(uSunDir, sunRight));
-        const jitterV = hashScreen(screenUV.mul(vec2(1280.0, 720.0)).add(vec2(31.0, 17.0)));
-        const stepSize = float(42.0);
+        const jitterV = interleavedGradientNoise(screenCoordinate.add(vec2(17.0, 31.0)));
+        const stepSize = float(50.0);
         const tRay = float(48.0).add(jitterV.mul(stepSize)).toVar();
         const shaftAccum = float(0.0).toVar();
 
@@ -264,7 +270,7 @@ export class SkyAndCloudsSystem {
         const angY = dot(rd, sunUp);
         const angNorm = normalize(vec2(angX, angY).add(vec2(0.0001, 0.0001)));
 
-        Loop({ start: int(0), end: int(12), type: 'int', condition: '<' }, () => {
+        Loop({ start: int(0), end: int(10), type: 'int', condition: '<' }, () => {
           // Posición 3D proyectada perpendicularmente a uSunDir -> haces paralelos 3D convergentes con paralaje real
           const pWorld = uPlayerOffset.add(rd.mul(tRay));
           const beamU = dot(pWorld, sunRight).mul(0.00185).add(angNorm.x.mul(0.28)).add(uWindOffset.x.mul(0.00032));
@@ -285,7 +291,7 @@ export class SkyAndCloudsSystem {
 
         const phaseV = hgPhase(cosSun, float(0.76)).mul(0.58).add(pow(max(cosSun, 0.0), 4.2).mul(0.55));
         const coneMask = smoothstep(0.15, 0.62, cosSun).mul(smoothstep(-0.46, 0.05, y));
-        const shaftEnergy = shaftAccum.div(12.0).mul(phaseV).mul(coneMask).mul(uVolumetricRays).mul(3.4);
+        const shaftEnergy = shaftAccum.div(10.0).mul(phaseV).mul(coneMask).mul(uVolumetricRays).mul(3.4);
         finalCol.addAssign(mix(uSunColor, uCloudSilver, 0.30).mul(shaftEnergy));
       });
 
@@ -299,12 +305,13 @@ export class SkyAndCloudsSystem {
   }
 
   _createFlyThroughClouds() {
-    // Geometría compartida y UN ÚNICO material TSL para todos los lóbulos volumétricos
-    const lobeGeo = new THREE.SphereGeometry(1, 20, 14);
+    // Geometría compartida (14×10 sobra para volumen raymarched por píxel) y UN ÚNICO material TSL
+    const lobeGeo = new THREE.SphereGeometry(1, 14, 10);
     const formationCount = 16;
 
     const noiseTex = this.noiseTex;
     const uSunDir = this.uSunDir;
+    const uSkyMid = this.uSkyMid;
     const uCloudLit = this.uCloudLit;
     const uCloudMid = this.uCloudMid;
     const uCloudShadow = this.uCloudShadow;
@@ -353,13 +360,13 @@ export class SkyAndCloudsSystem {
 
       const stepsF = clamp(uCloudSteps, 5.0, 20.0);
       const dt = tExit.div(stepsF);
-      const jitter = hashScreen(screenUV.mul(vec2(1280.0, 720.0)).add(seed.xy.mul(37.0)));
-      const tCur = dt.mul(jitter.mul(0.4)).toVar();
+      const jitter = interleavedGradientNoise(screenCoordinate.add(seed.xy.mul(53.0)));
+      const tCur = dt.mul(jitter.mul(0.60)).toVar();
 
       const trans = float(1.0).toVar();
       const accum = vec3(0.0).toVar();
       const cosSun = dot(rd, uSunDir);
-      const phase = mix(hgPhase(cosSun, float(0.68)), hgPhase(cosSun, float(-0.2)), 0.35).mul(1.9);
+      const phase = mix(hgPhase(cosSun, float(0.68)), hgPhase(cosSun, float(-0.2)), 0.35).mul(1.95);
       const silverGlow = pow(max(cosSun, 0.0), 8.0);
 
       Loop({ start: int(0), end: int(20), type: 'int', condition: '<' }, ({ i }) => {
@@ -375,15 +382,15 @@ export class SkyAndCloudsSystem {
           const lightDepth = sampleLobe(pSun, seed).mul(1.85).mul(uCloudDensity);
 
           const beer1 = exp(lightDepth.mul(-2.6));
-          const beer2 = exp(lightDepth.mul(-0.62)).mul(0.34);
+          const beer2 = exp(lightDepth.mul(-0.62)).mul(0.36);
           const beer = max(beer1, beer2);
           const powder = float(1.0).sub(exp(d.mul(-4.4)));
-          const lightAmt = clamp(mix(beer, beer.mul(powder).mul(2.15), 0.52), 0.0, 1.4);
+          const lightAmt = clamp(mix(beer, beer.mul(powder).mul(2.2), 0.54), 0.0, 1.44);
 
           const yGrad = clamp(p.y.mul(0.5).add(0.5), 0.0, 1.0);
-          const ambient = mix(uCloudShadow, uCloudMid, smoothstep(0.10, 0.78, yGrad));
+          const ambient = mix(uCloudShadow, uSkyMid.mul(0.35).add(uCloudMid.mul(0.70)), smoothstep(0.10, 0.80, yGrad));
           const lit = mix(ambient, uCloudLit, clamp(lightAmt.mul(1.08).add(yGrad.mul(0.24)), 0.0, 1.0));
-          const silver = uCloudSilver.mul(phase.mul(0.32).add(silverGlow.mul(0.75)).mul(exp(lightDepth.mul(-1.35))));
+          const silver = uCloudSilver.mul(phase.mul(0.34).add(silverGlow.mul(0.78)).mul(exp(lightDepth.mul(-1.32))));
 
           const stepA = float(1.0).sub(exp(d.mul(dt).mul(-5.8)));
           accum.addAssign(trans.mul(lit.add(silver)).mul(stepA));
@@ -447,10 +454,13 @@ export class SkyAndCloudsSystem {
         const mesh = new THREE.Mesh(lobeGeo, sharedCloudMat);
         mesh.position.set(ox, oy, oz);
         mesh.scale.set(sx, sy, sz);
+        mesh.updateMatrix();
+        mesh.matrixAutoUpdate = false;
         formation.add(mesh);
 
         const lobeObj = {
           mesh,
+          localOffset: new THREE.Vector3(ox, oy, oz),
           localRadii: new THREE.Vector3(sx, sy, sz),
           worldCenter: new THREE.Vector3()
         };
@@ -492,7 +502,7 @@ export class SkyAndCloudsSystem {
   }
 
   /**
-   * Actualiza reciclando nubes alrededor del jugador y ordena el renderOrder de atrás hacia adelante.
+   * Actualiza reciclando nubes alrededor del jugador, ordena el renderOrder y oculta lóbulos invisibles por distancia.
    */
   update(elapsed, playerPos, playerForward, camera) {
     this.skyMesh.position.copy(camera.position);
@@ -500,6 +510,7 @@ export class SkyAndCloudsSystem {
     this.uWindOffset.value.set(elapsed * 2.4, 0, elapsed * 1.1);
 
     const wrapRadius = 350;
+    const maxVisibleDistSq = 545 * 545;
     const camPos = camera.position;
 
     for (let i = 0; i < this.cloudFormations.length; i++) {
@@ -521,9 +532,18 @@ export class SkyAndCloudsSystem {
 
       for (let j = 0; j < cf.lobes.length; j++) {
         const lobe = cf.lobes[j];
-        lobe.mesh.getWorldPosition(lobe.worldCenter);
+        // Aritmética directa (sin recorrido de matrices) ya que la formación no rota ni escala
+        lobe.worldCenter.set(
+          pos.x + lobe.localOffset.x,
+          pos.y + lobe.localOffset.y,
+          pos.z + lobe.localOffset.z
+        );
         const d2 = camPos.distanceToSquared(lobe.worldCenter);
-        lobe.mesh.renderOrder = Math.max(1, 5000 - Math.min(4990, Math.round(Math.sqrt(d2) * 8)));
+        const inRange = d2 < maxVisibleDistSq;
+        lobe.mesh.visible = inRange;
+        if (inRange) {
+          lobe.mesh.renderOrder = Math.max(1, 5000 - Math.min(4990, Math.round(Math.sqrt(d2) * 8)));
+        }
       }
     }
   }

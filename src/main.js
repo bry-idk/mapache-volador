@@ -42,6 +42,7 @@ import { AtmosphericParticles } from './particles.js';
 import { FlightController } from './flightController.js';
 import { SkyAudio } from './audio.js';
 import { initMinimalUI } from './ui.js';
+import { FullHDRecorder } from './recorder.js';
 
 async function bootstrap() {
   const container = document.getElementById('canvas-container');
@@ -246,9 +247,9 @@ async function bootstrap() {
     const vigDark = mix(float(0.78), float(0.58), clamp(uSprintFx, 0.0, 1.0));
     base.rgb.assign(mix(base.rgb.mul(vec3(0.52, 0.50, 0.66)), base.rgb, mix(vigDark, float(1.0), vig)));
 
-    // 6. Grano fílmico delicado anti-banding
-    const grain = fract(sin(dot(screenUV.add(time.mul(0.17)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
-    base.rgb.addAssign(grain.mul(0.013));
+    // 6. Grano fílmico azul-ruido (IGN) anti-banding sin patrones direccionales
+    const grain = interleavedGradientNoise(screenCoordinate.add(fract(time).mul(67.0))).sub(0.5);
+    base.rgb.addAssign(grain.mul(0.011));
 
     return vec4(base.rgb, 1.0);
   })();
@@ -273,6 +274,7 @@ async function bootstrap() {
     particles.applyPreset(key);
   };
 
+  let recorder = null;
   const ui = initMinimalUI({
     onPresetChange(key) {
       applyPreset(key);
@@ -295,9 +297,29 @@ async function bootstrap() {
     onDragonToggle() {},
     onAudioToggle(enabled) {
       audio.setEnabled(enabled);
+    },
+    onRecordFormat(fmt) {
+      recorder?.setFormat(fmt);
+    },
+    onRecordFps(fps) {
+      recorder?.setFps(fps);
+    },
+    onRecordToggle() {
+      recorder?.toggle();
     }
   });
   ui.syncQuality(PARAMS.cloudQuality);
+
+  recorder = new FullHDRecorder({
+    renderer,
+    camera,
+    container,
+    audio,
+    onStateChange(state) {
+      ui.syncRecorder(state);
+    }
+  });
+  recorder._emit();
 
   // Parámetros opcionales de URL para inspección reproducible multiángulo
   const qs = new URLSearchParams(window.location.search);
@@ -363,6 +385,8 @@ async function bootstrap() {
     if (e.code === 'KeyF') {
       if (!e.repeat) spellQueued = true;
       holdSpellKey = true;
+    } else if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      recorder.toggle();
     }
   });
   window.addEventListener('keyup', (e) => {
@@ -379,6 +403,7 @@ async function bootstrap() {
   });
 
   window.addEventListener('resize', () => {
+    if (recorder.isRecording) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     camera.aspect = w / h;
@@ -396,6 +421,7 @@ async function bootstrap() {
   renderer.domElement.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     contextLost = true;
+    if (recorder.isRecording) recorder.stop();
     console.warn('Contexto WebGL perdido; pausando bucle hasta recuperación.');
   });
   renderer.domElement.addEventListener('webglcontextrestored', () => {
@@ -406,6 +432,7 @@ async function bootstrap() {
   if (backend?.isWebGPUBackend && backend?.device?.lost) {
     backend.device.lost.then((info) => {
       contextLost = true;
+      if (recorder.isRecording) recorder.stop();
       console.warn('Dispositivo WebGPU perdido:', info?.message || info?.reason || info);
     }).catch(() => {});
   }
@@ -451,7 +478,7 @@ async function bootstrap() {
     const nowPerf = performance.now();
     const wallMs = nowPerf - lastPerfTs;
     lastPerfTs = nowPerf;
-    if (autoGovernorActive && wallMs > 1 && wallMs < 250) {
+    if (autoGovernorActive && !recorder.isRecording && wallMs > 1 && wallMs < 250) {
       emaFrameMs = emaFrameMs * 0.92 + wallMs * 0.08;
       if (emaFrameMs > 46 && adaptStage < 3) {
         slowAccumSec += Math.min(wallMs * 0.001, 0.05);
@@ -554,6 +581,7 @@ async function bootstrap() {
     grimoire.update(dt, elapsed, flightState, camera, audio);
     raccoon.setMagicGlow(grimoire.castEnergy);
     cape.setMagicGlow(grimoire.castEnergy);
+    dragonfly.setMagicGlow(grimoire.castEnergy);
     uCastPulse.value = THREE.MathUtils.lerp(uCastPulse.value, grimoire.castEnergy, Math.min(1, dt * 10));
 
     particles.update(dt, elapsed, flightState.position, flightState.quaternion, flightState, cloudSampleOut.immersion, camera);
@@ -577,6 +605,7 @@ async function bootstrap() {
     grimoire,
     floatingIslands,
     skyDragon,
+    recorder,
     castSpell() {
       spellQueued = true;
     },

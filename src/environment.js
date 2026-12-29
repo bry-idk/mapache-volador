@@ -27,6 +27,7 @@ export class EnvironmentSystem {
     this.renderer = renderer;
     this.scene = scene;
     this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.envCache = new Map();
     this.envRenderTarget = null;
 
     this.sunDir = applySunDirection(new THREE.Vector3());
@@ -103,12 +104,19 @@ export class EnvironmentSystem {
   }
 
   rebuildEnvironment(presetKey = PARAMS.preset) {
+    const cached = this.envCache.get(presetKey);
+    if (cached) {
+      this.envRenderTarget = cached;
+      this.scene.environment = cached.texture;
+      this.scene.environmentIntensity = 0.92;
+      return;
+    }
     const preset = PRESETS[presetKey] || PRESETS.golden;
     const { envScene, domeGeo, domeMat } = this._buildIBLScene(preset);
 
     try {
       const rt = this.pmrem.fromScene(envScene, 0.035);
-      if (this.envRenderTarget) this.envRenderTarget.dispose();
+      this.envCache.set(presetKey, rt);
       this.envRenderTarget = rt;
       this.scene.environment = rt.texture;
       this.scene.environmentIntensity = 0.92;
@@ -139,6 +147,23 @@ export class EnvironmentSystem {
       return vec4(col.mul(1.02), alpha);
     })();
 
+    // Reutilizar 2 geometrías helicoidales compartidas para las 4 térmicas (8 -> 2 BufferGeometries)
+    const ribbonGeos = [];
+    for (let r = 0; r < 2; r++) {
+      const pts = [];
+      const baseAngle = (r / 2) * Math.PI * 2;
+      const height = 84;
+      const turns = 1.8;
+      for (let s = 0; s <= 40; s++) {
+        const t = s / 40;
+        const rad = 14 + Math.sin(t * Math.PI) * 6 + r * 2.0;
+        const a = baseAngle + t * turns * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * rad, (t - 0.5) * height, Math.sin(a) * rad));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      ribbonGeos.push(new THREE.TubeGeometry(curve, 52, 0.42, 6, false));
+    }
+
     for (let i = 0; i < thermalCount; i++) {
       const group = new THREE.Group();
       const angle = [0.95, 2.35, -0.75, -2.25][i % 4];
@@ -146,20 +171,9 @@ export class EnvironmentSystem {
       group.position.set(Math.cos(angle) * dist, -4 + (i % 2) * 18, Math.sin(angle) * dist - 145);
 
       for (let r = 0; r < 2; r++) {
-        const pts = [];
-        const baseAngle = (r / 2) * Math.PI * 2;
-        const height = 84;
-        const turns = 1.8;
-        for (let s = 0; s <= 40; s++) {
-          const t = s / 40;
-          const rad = 14 + Math.sin(t * Math.PI) * 6 + r * 2.0;
-          const a = baseAngle + t * turns * Math.PI * 2;
-          pts.push(new THREE.Vector3(Math.cos(a) * rad, (t - 0.5) * height, Math.sin(a) * rad));
-        }
-        const curve = new THREE.CatmullRomCurve3(pts);
-        const geo = new THREE.TubeGeometry(curve, 52, 0.42, 6, false);
-
-        const ribbon = new THREE.Mesh(geo, sharedRibbonMat);
+        const ribbon = new THREE.Mesh(ribbonGeos[r], sharedRibbonMat);
+        ribbon.updateMatrix();
+        ribbon.matrixAutoUpdate = false;
         group.add(ribbon);
       }
 
@@ -205,9 +219,10 @@ export class EnvironmentSystem {
     const targetSunInt = this.baseSunIntensity * (1.0 - cloudShadow * 0.48);
     this.sunLight.intensity = THREE.MathUtils.lerp(this.sunLight.intensity, targetSunInt, Math.min(1, dt * 4));
 
-    // Snapping suave del shadow frustum para sombras nítidas y estables
+    // Snapping suave del shadow frustum acorde al tamaño real del shadow map
     const frustumSize = 10.8;
-    const texelSize = frustumSize / 2048;
+    const mapRes = Math.max(512, this.sunLight.shadow.mapSize.x || 2048);
+    const texelSize = frustumSize / mapRes;
     const snapX = Math.round(playerPos.x / texelSize) * texelSize;
     const snapY = Math.round(playerPos.y / texelSize) * texelSize;
     const snapZ = Math.round(playerPos.z / texelSize) * texelSize;

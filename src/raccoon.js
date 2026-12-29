@@ -1202,6 +1202,23 @@ export function createRaccoonRider(furStrandTex, sunDirUniform, reinAnchors) {
     updateReins(dragonflyRoot);
   }
 
+  // Congelar mallas estáticas decorativas del mapache (lentes, pelaje, chaleco, extremidades)
+  const animPivots = new Set([
+    root,
+    spinePivot,
+    neckPivot,
+    headGroup,
+    ...earStates.map((e) => e.pivot),
+    ...eyelids,
+    ...tailSegments
+  ]);
+  root.traverse((obj) => {
+    if (!animPivots.has(obj)) {
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    }
+  });
+
   return {
     root,
     spinePivot,

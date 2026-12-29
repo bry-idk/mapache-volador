@@ -170,6 +170,36 @@ export function initMinimalUI(callbacks) {
     callbacks.onAudioToggle?.(PARAMS.audioEnabled);
   });
 
+  // Controles de grabación Full HD (16:9 / 9:16, 30 / 60 FPS)
+  const recFormatBtns = Array.from(document.querySelectorAll('#record-format-buttons .seg-btn'));
+  const recFpsBtns = Array.from(document.querySelectorAll('#record-fps-buttons .seg-btn'));
+  const recToggleBtn = document.getElementById('record-toggle-btn');
+  const recBtnLabel = document.getElementById('record-btn-label');
+  const recStatusEl = document.getElementById('record-status');
+
+  const fmtTime = (ms) => {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const m = String(Math.floor(total / 60)).padStart(2, '0');
+    const s = String(total % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  for (const btn of recFormatBtns) {
+    btn.addEventListener('click', () => {
+      callbacks.onRecordFormat?.(btn.dataset.format);
+    });
+  }
+  for (const btn of recFpsBtns) {
+    btn.addEventListener('click', () => {
+      callbacks.onRecordFps?.(parseInt(btn.dataset.fps, 10));
+    });
+  }
+  if (recToggleBtn) {
+    recToggleBtn.addEventListener('click', () => {
+      callbacks.onRecordToggle?.();
+    });
+  }
+
   return {
     setOpen,
     syncPreset(key) {
@@ -181,6 +211,40 @@ export function initMinimalUI(callbacks) {
     },
     syncQuality(key) {
       for (const b of qButtons) b.classList.toggle('active', b.dataset.quality === key);
+    },
+    syncRecorder(state) {
+      if (!recToggleBtn || !recBtnLabel || !recStatusEl) return;
+      for (const b of recFormatBtns) {
+        b.classList.toggle('active', b.dataset.format === state.format);
+        b.disabled = state.isRecording;
+      }
+      for (const b of recFpsBtns) {
+        b.classList.toggle('active', parseInt(b.dataset.fps, 10) === state.fps);
+        b.disabled = state.isRecording;
+      }
+      dock.classList.toggle('is-recording', !!state.isRecording);
+      recToggleBtn.classList.toggle('is-recording', !!state.isRecording);
+      recToggleBtn.disabled = !state.supported;
+
+      if (!state.supported) {
+        recBtnLabel.textContent = 'Grabación no soportada';
+        recStatusEl.textContent = state.error || 'Prueba Chrome, Edge o Firefox actualizados.';
+        return;
+      }
+
+      if (state.isRecording) {
+        recBtnLabel.textContent = `Detener y guardar (${fmtTime(state.elapsedMs)})`;
+        recStatusEl.textContent = `Grabando ${state.spec.desc} · ${state.fps} FPS · ${state.codec} · R para detener`;
+      } else {
+        recBtnLabel.textContent = `Grabar Full HD (${state.spec.desc})`;
+        if (state.error) {
+          recStatusEl.textContent = state.error;
+        } else if (state.lastResult) {
+          recStatusEl.textContent = `Guardado: ${state.lastResult.width}×${state.lastResult.height} · ${state.lastResult.sizeMB} MB (${fmtTime(state.lastResult.durationMs)})`;
+        } else {
+          recStatusEl.textContent = `${state.spec.desc} · ${state.fps} FPS · ${state.codec} · tecla R`;
+        }
+      }
     }
   };
 }

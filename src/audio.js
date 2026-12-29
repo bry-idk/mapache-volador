@@ -121,6 +121,15 @@ export class SkyAudio {
     }
   }
 
+  getRecordableStream() {
+    if (!this.enabled || !this.ctx || !this.master) return null;
+    if (!this.recordDest && typeof this.ctx.createMediaStreamDestination === 'function') {
+      this.recordDest = this.ctx.createMediaStreamDestination();
+      this.master.connect(this.recordDest);
+    }
+    return this.recordDest ? this.recordDest.stream : null;
+  }
+
   triggerRollWhoosh(elapsed) {
     if (!this.enabled || !this.ctx || !this.noiseBuffer || elapsed - this.lastRollWhoosh < 0.5) return;
     this.lastRollWhoosh = elapsed;

@@ -332,15 +332,18 @@ export class FlightController {
     const mode = PARAMS.cameraMode;
     const fx = PARAMS.cameraEffects ?? 1.0;
 
+    const aspect = this.camera.aspect || 1;
+    const portraitScale = aspect < 1 ? Math.min(1.56, Math.pow(1 / Math.max(0.45, aspect), 0.72)) : 1.0;
+
     let targetFov;
     if (mode === 'orbit') {
-      targetFov = 42;
+      targetFov = Math.min(72, 42 * portraitScale);
     } else {
       const baseFov = 48.5;
       const sprintFov = (this.sprintEnergy * 15.5 + this.sprintPunch * 5.0) * fx;
       const rollFov = this.rollActive ? Math.sin(this.rollProgress * Math.PI) * 3.8 * fx : 0;
       const speedFov = THREE.MathUtils.clamp((this.speed - 15) / 26, 0, 1) * 3.5 * fx;
-      targetFov = baseFov + sprintFov + rollFov + speedFov;
+      targetFov = Math.min(84, (baseFov + sprintFov + rollFov + speedFov) * portraitScale);
     }
     this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 6.5));
     if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {

@@ -50,6 +50,25 @@
 
           <div class="slider-grid" id="slider-mount"></div>
 
+          <div class="control-group record-group">
+            <span class="group-label">Grabación Full HD</span>
+            <div class="record-grid">
+              <div id="record-format-buttons" class="segmented-pair" role="group" aria-label="Formato de grabación">
+                <button type="button" class="seg-btn active" data-format="16:9">16:9</button>
+                <button type="button" class="seg-btn" data-format="9:16">9:16</button>
+              </div>
+              <div id="record-fps-buttons" class="segmented-pair" role="group" aria-label="Cuadros por segundo">
+                <button type="button" class="seg-btn active" data-fps="30">30 FPS</button>
+                <button type="button" class="seg-btn" data-fps="60">60 FPS</button>
+              </div>
+            </div>
+            <button id="record-toggle-btn" type="button" class="record-btn">
+              <span class="rec-icon" aria-hidden="true"></span>
+              <span id="record-btn-label">Grabar Full HD (1920×1080)</span>
+            </button>
+            <p id="record-status" class="record-status" aria-live="polite">1920×1080 · tecla R para iniciar o detener</p>
+          </div>
+
           <div class="drawer-footer">
             <label class="toggle-row" for="islands-toggle">
               <span>Islas Flotantes</span>
@@ -66,7 +85,7 @@
               <input id="audio-toggle" type="checkbox" />
               <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
             </label>
-            <p class="controls-hint">Ratón / WASD: volar · Shift/Espacio: sprint · Q/E o doble A/D: giro 360° · F/clic: hechizo · C: planear</p>
+            <p class="controls-hint">Ratón / WASD: volar · Shift/Espacio: sprint · Q/E o doble A/D: giro 360° · F/clic: hechizo · C: planear · R: grabar</p>
             <div class="drawer-downloads" aria-label="Descargar proyecto">
               <a href="./fox-dragonfly-sky.zip" download="fox-dragonfly-sky.zip" class="drawer-dl-link">Descargar código (.zip)</a>
               <a href="./zorro-y-libelula-offline.html" download="zorro-y-libelula-offline.html" class="drawer-dl-link">Versión offline (.html)</a>
@@ -84,6 +103,7 @@
         aria-label="Ajustar parámetros"
         title="Parámetros"
       >
+        <span id="dock-rec-dot" class="dock-rec-dot" aria-hidden="true"></span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="4" y1="7" x2="20" y2="7" />
           <line x1="4" y1="12" x2="20" y2="12" />

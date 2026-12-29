@@ -142,6 +142,8 @@ export function createDragonfly(sunDirUniform) {
   const root = new THREE.Group();
   root.name = 'dragonflyRoot';
 
+  const uMagicGlow = uniform(0.0);
+
   // --- Material PBR iridiscente tipo joya (shift Fresnel en TSL) ---
   const carapaceMat = new THREE.MeshPhysicalNodeMaterial({
     metalness: 0.56,
@@ -172,6 +174,11 @@ export function createDragonfly(sunDirUniform) {
     const ridge = smoothstep(0.76, 0.92, sin(p.z.mul(20.0)).mul(0.5).add(0.5)).mul(smoothstep(0.18, 0.34, p.y));
     col.assign(mix(col, goldMark, ridge.mul(0.36)));
     return col;
+  })();
+  carapaceMat.emissiveNode = Fn(() => {
+    const ndv = clamp(abs(dot(normalize(normalWorld), normalize(positionViewDirection))), 0.0, 1.0);
+    const rim = pow(float(1.0).sub(ndv), 2.6);
+    return vec3(0.58, 0.18, 1.0).mul(rim.mul(uMagicGlow).mul(0.42));
   })();
 
   const darkChitinMat = new THREE.MeshPhysicalNodeMaterial({
@@ -528,113 +535,120 @@ export function createDragonfly(sunDirUniform) {
     saddleGroup.add(stirrup);
   }
 
+  const studGeo = new THREE.SphereGeometry(0.018, 8, 8);
   for (const side of [-1, 1]) {
     for (const tz of [-0.14, 0.02, 0.16]) {
-      const stud = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), goldRingMat);
+      const stud = new THREE.Mesh(studGeo, goldRingMat);
       stud.position.set(side * 0.25, 0.04, tz);
       saddleGroup.add(stud);
     }
   }
 
-  // --- 4 ALAS DE PUNTA REDONDEADA CON VENACIÓN FINA E IRIDISCENCIA ---
+  // --- 4 ALAS DE PUNTA REDONDEADA CON VENACIÓN FINA E IRIDISCENCIA (1 solo material físico compartido) ---
   const uWingBend = uniform(0.0);
   const uWingTwist = uniform(0.0);
   const uBlurOpacity = uniform(0.0);
 
-  const createWingMaterial = (side) => {
-    const mat = new THREE.MeshPhysicalNodeMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      metalness: 0.14,
-      roughness: 0.12,
-      clearcoat: 0.95,
-      clearcoatRoughness: 0.08,
-      iridescence: 1.0,
-      iridescenceIOR: 1.40,
-      iridescenceThicknessMinimum: 160,
-      iridescenceThicknessMaximum: 650
-    });
+  const sharedWingMat = new THREE.MeshPhysicalNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    metalness: 0.14,
+    roughness: 0.12,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
+    iridescence: 1.0,
+    iridescenceIOR: 1.40,
+    iridescenceThicknessMinimum: 160,
+    iridescenceThicknessMaximum: 650
+  });
 
-    mat.positionNode = Fn(() => {
-      const p = positionLocal;
-      const uVal = uv().x;
-      const vVal = uv().y;
-      const bendY = uWingBend.mul(uVal.mul(uVal)).mul(0.58);
-      const twistY = uWingTwist.mul(uVal).mul(vVal.sub(0.25)).mul(0.45);
-      return vec3(p.x, p.y.add(bendY).add(twistY), p.z);
-    })();
+  sharedWingMat.positionNode = Fn(() => {
+    const p = positionLocal;
+    const uVal = uv().x;
+    const vVal = uv().y;
+    const bendY = uWingBend.mul(uVal.mul(uVal)).mul(0.58);
+    const twistY = uWingTwist.mul(uVal).mul(vVal.sub(0.25)).mul(0.45);
+    return vec3(p.x, p.y.add(bendY).add(twistY), p.z);
+  })();
 
-    const wingData = Fn(() => {
-      const uCoord = uv().x;
-      const vCoord = uv().y;
+  const wingData = Fn(() => {
+    const uCoord = uv().x;
+    const vCoord = uv().y;
 
-      const costa = smoothstep(0.10, 0.016, vCoord);
-      const subCostal = smoothstep(0.042, 0.008, abs(vCoord.sub(0.16))).mul(smoothstep(0.95, 0.1, uCoord));
-      const radial1 = smoothstep(0.032, 0.006, abs(vCoord.sub(float(0.36).add(sin(uCoord.mul(3.5)).mul(0.03)))));
-      const radial2 = smoothstep(0.028, 0.006, abs(vCoord.sub(float(0.62).add(uCoord.mul(0.06)))));
-      const trailingEdge = smoothstep(0.91, 0.99, vCoord);
+    const costa = smoothstep(0.10, 0.016, vCoord);
+    const subCostal = smoothstep(0.042, 0.008, abs(vCoord.sub(0.16))).mul(smoothstep(0.95, 0.1, uCoord));
+    const radial1 = smoothstep(0.032, 0.006, abs(vCoord.sub(float(0.36).add(sin(uCoord.mul(3.5)).mul(0.03)))));
+    const radial2 = smoothstep(0.028, 0.006, abs(vCoord.sub(float(0.62).add(uCoord.mul(0.06)))));
+    const trailingEdge = smoothstep(0.91, 0.99, vCoord);
 
-      const cellScale = vec2(uCoord.mul(26.0), vCoord.mul(9.0));
-      const cA = mx_worley_noise_float(vec3(cellScale.x, cellScale.y, side > 0 ? 1.0 : 2.0));
-      const cB = mx_worley_noise_float(vec3(cellScale.x.mul(1.85).add(3.1), cellScale.y.mul(1.65), 4.0));
-      const veinNetA = smoothstep(0.17, 0.025, cA);
-      const veinNetB = smoothstep(0.15, 0.03, cB).mul(0.55);
+    const cellScale = vec2(uCoord.mul(26.0), vCoord.mul(9.0));
+    const cA = mx_worley_noise_float(vec3(cellScale.x, cellScale.y, 1.5));
+    const cB = mx_worley_noise_float(vec3(cellScale.x.mul(1.85).add(3.1), cellScale.y.mul(1.65), 4.0));
+    const veinNetA = smoothstep(0.17, 0.025, cA);
+    const veinNetB = smoothstep(0.15, 0.03, cB).mul(0.55);
 
-      const totalVein = clamp(
-        costa.add(subCostal.mul(0.95)).add(radial1.mul(0.85)).add(radial2.mul(0.68)).add(trailingEdge.mul(0.75)).add(veinNetA.mul(0.82)).add(veinNetB.mul(0.52)),
-        0.0,
-        1.0
-      );
+    const totalVein = clamp(
+      costa.add(subCostal.mul(0.95)).add(radial1.mul(0.85)).add(radial2.mul(0.68)).add(trailingEdge.mul(0.75)).add(veinNetA.mul(0.82)).add(veinNetB.mul(0.52)),
+      0.0,
+      1.0
+    );
 
-      const stigmaU = smoothstep(0.68, 0.71, uCoord).mul(smoothstep(0.87, 0.84, uCoord));
-      const stigmaV = smoothstep(0.02, 0.05, vCoord).mul(smoothstep(0.23, 0.17, vCoord));
-      const pterostigma = stigmaU.mul(stigmaV);
-      const nodus = smoothstep(0.045, 0.0, abs(uCoord.sub(0.46))).mul(smoothstep(0.24, 0.0, vCoord));
+    const stigmaU = smoothstep(0.68, 0.71, uCoord).mul(smoothstep(0.87, 0.84, uCoord));
+    const stigmaV = smoothstep(0.02, 0.05, vCoord).mul(smoothstep(0.23, 0.17, vCoord));
+    const pterostigma = stigmaU.mul(stigmaV);
+    const nodus = smoothstep(0.045, 0.0, abs(uCoord.sub(0.46))).mul(smoothstep(0.24, 0.0, vCoord));
 
-      return vec3(totalVein, pterostigma, nodus);
-    });
+    return vec3(totalVein, pterostigma, nodus);
+  });
 
-    mat.colorNode = Fn(() => {
-      const wd = wingData();
-      const vein = wd.x;
-      const stigma = wd.y;
-      const nodus = wd.z;
-      const uCoord = uv().x;
+  sharedWingMat.colorNode = Fn(() => {
+    const wd = wingData();
+    const vein = wd.x;
+    const stigma = wd.y;
+    const nodus = wd.z;
+    const uCoord = uv().x;
 
-      const ndv = abs(dot(normalize(normalWorld), normalize(positionViewDirection)));
-      const fresnel = pow(float(1.0).sub(clamp(ndv, 0.0, 1.0)), 2.0);
-      const sunDot = clamp(dot(normalize(normalWorld), sunDirUniform).mul(0.5).add(0.5), 0.0, 1.0);
-      const iridPhase = fresnel.mul(6.4).add(uCoord.mul(3.8)).add(sunDot.mul(2.4));
-      const iridCol = vec3(
-        sin(iridPhase).mul(0.40).add(0.56),
-        sin(iridPhase.add(2.05)).mul(0.40).add(0.70),
-        sin(iridPhase.add(4.15)).mul(0.44).add(0.84)
-      );
+    const ndv = abs(dot(normalize(normalWorld), normalize(positionViewDirection)));
+    const fresnel = pow(float(1.0).sub(clamp(ndv, 0.0, 1.0)), 2.0);
+    const sunDot = clamp(dot(normalize(normalWorld), sunDirUniform).mul(0.5).add(0.5), 0.0, 1.0);
+    const iridPhase = fresnel.mul(6.4).add(uCoord.mul(3.8)).add(sunDot.mul(2.4));
+    const iridCol = vec3(
+      sin(iridPhase).mul(0.40).add(0.56),
+      sin(iridPhase.add(2.05)).mul(0.40).add(0.70),
+      sin(iridPhase.add(4.15)).mul(0.44).add(0.84)
+    );
 
-      const baseAmber = mix(vec3(0.95, 0.68, 0.24), vec3(0.48, 0.90, 0.96), smoothstep(0.0, 0.36, uCoord));
-      const memCol = mix(baseAmber, iridCol, fresnel.mul(0.86).add(0.32));
-      const veinCol = vec3(0.06, 0.042, 0.030);
-      const col = mix(memCol, veinCol, vein.mul(0.94).add(nodus.mul(0.58)));
-      return mix(col, vec3(0.14, 0.05, 0.02), stigma.mul(0.96));
-    })();
+    const baseAmber = mix(vec3(0.95, 0.68, 0.24), vec3(0.48, 0.90, 0.96), smoothstep(0.0, 0.36, uCoord));
+    const memCol = mix(baseAmber, iridCol, fresnel.mul(0.86).add(0.32));
+    const veinCol = vec3(0.06, 0.042, 0.030);
+    const col = mix(memCol, veinCol, vein.mul(0.94).add(nodus.mul(0.58)));
+    return mix(col, vec3(0.14, 0.05, 0.02), stigma.mul(0.96));
+  })();
 
-    mat.opacityNode = Fn(() => {
-      const wd = wingData();
-      const vein = wd.x;
-      const stigma = wd.y;
-      const uCoord = uv().x;
-      const ndv = abs(dot(normalize(normalWorld), normalize(positionViewDirection)));
-      const fresnel = pow(float(1.0).sub(clamp(ndv, 0.0, 1.0)), 2.0);
-      const baseAlpha = mix(0.26, 0.56, fresnel).add(smoothstep(0.24, 0.0, uCoord).mul(0.20));
-      return clamp(baseAlpha.add(vein.mul(0.68)).add(stigma.mul(0.95)), 0.0, 0.98);
-    })();
+  // Contraluz solar translúcido + destello violeta sutil al conjurar con el grimorio
+  sharedWingMat.emissiveNode = Fn(() => {
+    const uCoord = uv().x;
+    const N = normalize(normalWorld);
+    const V = normalize(positionViewDirection);
+    const ndv = abs(dot(N, V));
+    const fresnel = pow(float(1.0).sub(clamp(ndv, 0.0, 1.0)), 2.2);
+    const backSun = pow(clamp(dot(V.negate(), sunDirUniform), 0.0, 1.0), 3.0);
+    const solarGlint = vec3(0.96, 0.80, 0.52).mul(backSun.mul(0.22).add(fresnel.mul(0.08)));
+    const magicSheen = vec3(0.62, 0.22, 1.0).mul(uMagicGlow).mul(smoothstep(0.75, 0.0, uCoord).mul(0.28).add(fresnel.mul(0.18)));
+    return solarGlint.add(magicSheen);
+  })();
 
-    return mat;
-  };
-
-  const matWingR = createWingMaterial(1);
-  const matWingL = createWingMaterial(-1);
+  sharedWingMat.opacityNode = Fn(() => {
+    const wd = wingData();
+    const vein = wd.x;
+    const stigma = wd.y;
+    const uCoord = uv().x;
+    const ndv = abs(dot(normalize(normalWorld), normalize(positionViewDirection)));
+    const fresnel = pow(float(1.0).sub(clamp(ndv, 0.0, 1.0)), 2.0);
+    const baseAlpha = mix(0.26, 0.56, fresnel).add(smoothstep(0.24, 0.0, uCoord).mul(0.20));
+    return clamp(baseAlpha.add(vein.mul(0.68)).add(stigma.mul(0.95)), 0.0, 0.98);
+  })();
 
   const blurFanMat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
@@ -664,19 +678,19 @@ export function createDragonfly(sunDirUniform) {
   wingPivots.hindL.position.set(-0.25, 0.26, 0.16);
 
   wingPivots.foreR.add(
-    new THREE.Mesh(buildWingGeometry({ span: 4.25, maxChord: 0.94, isHind: false, side: 1 }), matWingR),
+    new THREE.Mesh(buildWingGeometry({ span: 4.25, maxChord: 0.94, isHind: false, side: 1 }), sharedWingMat),
     new THREE.Mesh(buildBlurFanGeometry({ span: 4.15, chord: 0.84, side: 1 }), blurFanMat)
   );
   wingPivots.foreL.add(
-    new THREE.Mesh(buildWingGeometry({ span: 4.25, maxChord: 0.94, isHind: false, side: -1 }), matWingL),
+    new THREE.Mesh(buildWingGeometry({ span: 4.25, maxChord: 0.94, isHind: false, side: -1 }), sharedWingMat),
     new THREE.Mesh(buildBlurFanGeometry({ span: 4.15, chord: 0.84, side: -1 }), blurFanMat)
   );
   wingPivots.hindR.add(
-    new THREE.Mesh(buildWingGeometry({ span: 3.88, maxChord: 1.18, isHind: true, side: 1 }), matWingR),
+    new THREE.Mesh(buildWingGeometry({ span: 3.88, maxChord: 1.18, isHind: true, side: 1 }), sharedWingMat),
     new THREE.Mesh(buildBlurFanGeometry({ span: 3.76, chord: 1.04, side: 1 }), blurFanMat)
   );
   wingPivots.hindL.add(
-    new THREE.Mesh(buildWingGeometry({ span: 3.88, maxChord: 1.18, isHind: true, side: -1 }), matWingL),
+    new THREE.Mesh(buildWingGeometry({ span: 3.88, maxChord: 1.18, isHind: true, side: -1 }), sharedWingMat),
     new THREE.Mesh(buildBlurFanGeometry({ span: 3.76, chord: 1.04, side: -1 }), blurFanMat)
   );
 
@@ -691,6 +705,24 @@ export function createDragonfly(sunDirUniform) {
   wingPivots.hindL.add(wingTips[3]);
 
   root.add(wingPivots.foreR, wingPivots.foreL, wingPivots.hindR, wingPivots.hindL);
+
+  // Congelar mallas estáticas de la libélula (solo pivotes animados actualizan matriz cada frame)
+  const animPivots = new Set([
+    root,
+    headPivot,
+    wingPivots.foreR,
+    wingPivots.foreL,
+    wingPivots.hindR,
+    wingPivots.hindL,
+    ...abdomenSegments,
+    ...legPairs.map((lp) => lp.legRoot)
+  ]);
+  root.traverse((obj) => {
+    if (!animPivots.has(obj)) {
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    }
+  });
 
   let wingPhase = 0;
   let glideBlend = 0;
@@ -782,6 +814,9 @@ export function createDragonfly(sunDirUniform) {
     reinAnchors,
     wingTips,
     saddleGroup,
+    setMagicGlow(v) {
+      uMagicGlow.value = v;
+    },
     update
   };
 }
